@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Zu S1 — Horloge de latence</title>
+<style>
+  :root { --bg:#0B0C0F; --fg:#F2F3F5; --mut:#8B93A1; --acc:#2F6BFF; --red:#E5383B; }
+  html,body { margin:0; height:100%; background:var(--bg); color:var(--fg); font-family:system-ui,-apple-system,"Segoe UI",sans-serif; }
+  main { height:100%; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:3vh; }
+  #ms { font:800 18vw/1 ui-monospace,"Cascadia Mono",Consolas,monospace; letter-spacing:-.02em; font-variant-numeric:tabular-nums; }
+  #bar { position:relative; width:90vw; height:7vh; background:#16181D; border-radius:8px; overflow:hidden; }
+  #cursor { position:absolute; top:0; bottom:0; width:2vw; background:var(--fg); }
+  .ticks { position:absolute; inset:0; display:grid; grid-template-columns:repeat(10,1fr); }
+  .ticks span { border-left:1px solid #2A2E37; color:var(--mut); font:600 1.6vh ui-monospace,monospace; padding:.4vh .5vw; }
+  #flash { width:12vh; height:12vh; border-radius:50%; background:#16181D; }
+  p { margin:0; color:var(--mut); font-size:1.8vh; max-width:90vw; text-align:center; line-height:1.5; }
+  kbd { background:#16181D; border:1px solid #2A2E37; border-radius:4px; padding:0 .4em; color:var(--fg); }
+</style>
+</head>
+<body>
+<main>
+  <div id="ms">0000.000</div>
+  <div id="bar"><div class="ticks"></div><div id="cursor"></div></div>
+  <div id="flash"></div>
+  <p>
+    Filmez cet écran avec le téléphone, affichez la sortie ffplay <b>à côté</b> sur le même écran,
+    puis photographiez l'ensemble (ou faites une capture d'écran).
+    Latence ≈ valeur de cette horloge − valeur visible dans la fenêtre ffplay.
+    Le curseur parcourt 1 s ; le disque clignote toutes les secondes.
+    <kbd>Espace</kbd> fige / relance.
+  </p>
+</main>
+<script>
+  const ms = document.getElementById('ms');
+  const cur = document.getElementById('cursor');
+  const flash = document.getElementById('flash');
+  const ticks = document.querySelector('.ticks');
+  for (let i = 0; i < 10; i++) { const s = document.createElement('span'); s.textContent = (i * 100) + ' ms'; ticks.appendChild(s); }
+  const t0 = performance.now();
+  let frozen = false;
+  function frame(now) {
+    if (!frozen) {
+      const t = (now - t0) / 1000;                 // secondes depuis l'ouverture
+      ms.textContent = (t % 10000).toFixed(3).padStart(8, '0');
+      const frac = t % 1;
+      cur.style.left = (frac * 98) + '%';
+      flash.style.background = frac < 0.1 ? '#E5383B' : '#16181D';
+    }
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+  addEventListener('keydown', e => { if (e.code === 'Space') { frozen = !frozen; e.preventDefault(); } });
+</script>
+</body>
+</html>

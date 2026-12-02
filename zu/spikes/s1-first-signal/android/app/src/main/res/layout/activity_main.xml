@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="horizontal"
+    android:background="#0B0C0F"
+    android:padding="8dp">
+
+    <LinearLayout
+        android:layout_width="0dp"
+        android:layout_height="match_parent"
+        android:layout_weight="1"
+        android:orientation="vertical">
+
+        <SurfaceView
+            android:id="@+id/preview"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1" />
+
+        <TextView
+            android:id="@+id/stats"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:minLines="7"
+            android:paddingTop="6dp"
+            android:fontFamily="monospace"
+            android:textColor="#E8EAED"
+            android:textSize="11sp" />
+    </LinearLayout>
+
+    <ScrollView
+        android:layout_width="230dp"
+        android:layout_height="match_parent"
+        android:layout_marginStart="8dp">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+
+            <TextView style="@style/Lbl" android:text="Régie (IP du PC)" />
+            <EditText android:id="@+id/host" style="@style/Field" android:inputType="text" />
+
+            <TextView style="@style/Lbl" android:text="Port flux principal / proxy" />
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content">
+                <EditText android:id="@+id/mainPort" style="@style/Field" android:layout_width="0dp" android:layout_weight="1" android:inputType="number" />
+                <EditText android:id="@+id/proxyPort" style="@style/Field" android:layout_width="0dp" android:layout_weight="1" android:inputType="number" />
+            </LinearLayout>
+
+            <TextView style="@style/Lbl" android:text="Latence SRT (ms)" />
+            <EditText android:id="@+id/latency" style="@style/Field" android:inputType="number" />
+
+            <TextView style="@style/Lbl" android:text="Débit principal (kb/s)" />
+            <EditText android:id="@+id/bitrate" style="@style/Field" android:inputType="number" />
+
+            <TextView style="@style/Lbl" android:text="Résolution" />
+            <Spinner android:id="@+id/resolution" android:layout_width="match_parent" android:layout_height="wrap_content" />
+
+            <TextView style="@style/Lbl" android:text="Rotation de l'image (en direct)" />
+            <Spinner android:id="@+id/rotation" android:layout_width="match_parent" android:layout_height="wrap_content" />
+
+            <CheckBox
+                android:id="@+id/proxy"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Flux proxy 360p"
+                android:textColor="#E8EAED" />
+
+            <Button
+                android:id="@+id/startStop"
+                android:layout_width="match_parent"
+                android:layout_height="64dp"
+                android:layout_marginTop="8dp"
+                android:text="DÉMARRER"
+                android:textStyle="bold" />
+        </LinearLayout>
+    </ScrollView>
+</LinearLayout>
