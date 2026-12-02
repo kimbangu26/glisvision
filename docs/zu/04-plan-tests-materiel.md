@@ -11,7 +11,8 @@ Couvre les points 15 à 18 du cahier des charges.
 - Chaque phase se termine par une **porte de validation** : les critères ci-dessous sont mesurés sur la matrice d'appareils, avec un rapport écrit (valeurs réelles, appareils, conditions réseau).
 - **Rien n'est démarré sur la phase N+1 tant que la porte N n'est pas franchie.**
 - **Non-régression** : chaque porte réexécute automatiquement les tests de toutes les portes précédentes.
-- **Efforts indicatifs** : ils supposent une équipe de 3 développeurs seniors (C++/Android, C++/Windows-GPU, interface/Flutter) et 1 testeur à mi-temps. Ce sont des ordres de grandeur, **pas des engagements**. Ils seront révisés après la Phase 0, qui sert précisément à réduire l'incertitude.
+- **Ordre des plateformes (validé)** : Zu Desktop (Windows) d'abord ; Zu Camera (Android, mode Caméra seul) en parallèle, comme source du signal ; Zu Android complet en Phase 9. Le Core est compilé pour Android en CI dès le premier jour.
+- **Efforts indicatifs** : ils supposent une équipe de 3 développeurs seniors (C++/Windows-GPU pour la régie, C++/Android pour Zu Camera, interface/Flutter) et 1 testeur à mi-temps. Ce sont des ordres de grandeur, **pas des engagements**. Ils seront révisés après la Phase 0, qui sert précisément à réduire l'incertitude.
 
 ### PHASE 0 — PREUVES TECHNIQUES (ajoutée) · ~4 à 6 semaines
 
@@ -21,8 +22,8 @@ Prototypes jetables, chacun avec une question précise et un critère de réussi
 |---|---|---|
 | P0-1 | Camera2 → rendu GL → 2 encodeurs (main + proxy) → SRT : est-ce viable sur 5 téléphones, dont un d'entrée de gamme ? | Flux stables pendant 30 min, pas d'erreur d'encodeur, température relevée |
 | P0-2 | SRT + MPEG-TS sur Wi-Fi 5 GHz : quelle latence et quelle stabilité ? | Latence glass-to-glass mesurée par la mire ; distribution sur 30 min (médiane et 99e centile) |
-| P0-3 | Décodage matériel → texture → composition → encodage matériel, **sans copie CPU**, sur Android et Windows | Profilage confirmant l'absence de relecture CPU ; nombre maximal de flux 1080p et 360p décodés |
-| P0-4 | Flutter : afficher 3 textures natives (PGM, PVW, MV) à 30 i/s sur Android et Windows | Aucune copie cachée, latence d'affichage ajoutée ≤ 1 image **[À MESURER]** ; sinon bascule vers Qt Quick |
+| P0-3 | Décodage matériel → texture → composition → encodage matériel, **sans copie CPU**, **sur Windows** (D3D11/MF ; NVENC, QSV et AMF testés) | Profilage confirmant l'absence de relecture CPU ; nombre maximal de flux 1080p et 360p décodés |
+| P0-4 | Flutter **Windows** : afficher 3 textures D3D11 partagées (PGM, PVW, MV) à 30 i/s, plus une fenêtre native plein écran sur un 2e moniteur | Aucune copie cachée, latence d'affichage ajoutée ≤ 1 image **[À MESURER]** ; sinon bascule vers Qt Quick |
 | P0-5 | Synchronisation d'horloge et horodatages Camera2 | Erreur de synchronisation mesurée sur 1 h ; liste des appareils `UNKNOWN` |
 | P0-6 | ThorVG/FreeType pour un lower third animé | Coût CPU par image mesuré |
 
@@ -31,9 +32,9 @@ Prototypes jetables, chacun avec une question précise et un critère de réussi
 ### PHASE 1 — FIRST SIGNAL · ~8 à 10 semaines
 
 - **Cœur** : squelette du Core, HAL, Event Bus et Command Bus, journalisation avec rédaction des secrets.
-- **Caméra Android** : Camera Engine (contrôles de base), double encodage, émission SRT/TS, audio Opus, horodatage.
+- **Zu Camera (Android)** : Camera Engine (contrôles de base), double encodage, émission SRT/TS, audio Opus, horodatage.
 - **Découverte** : mDNS, QR code, IP manuelle, appairage avec acceptation par la régie.
-- **Régie Android** minimale : réception, décodage, affichage, lecture audio.
+- **Régie Windows** minimale : réception SRT, décodage D3D11, affichage dans Flutter, lecture audio WASAPI, règle de pare-feu Windows à l'installation.
 - **Outils** : mire et calibration de latence intégrées, ABR, reconnexion automatique, télémétrie caméra.
 - **Porte** :
   - 1 caméra vers 1 régie pendant 2 h sans interruption ;
@@ -44,11 +45,10 @@ Prototypes jetables, chacun avec une question précise et un critère de réussi
 
 - **Caméras** : N caméras, plan de décodage, Budget Manager v1.
 - **Régie** : Multiview, PREVIEW/PROGRAM, CUT, tally (orange compris), retard D commun.
-- **Windows** : backend de décodage, d'affichage et GPU (D3D11), qui commence à rattraper Android.
 - **Continuité** : stratégie de perte de caméra.
 - **Porte** :
-  - 4 caméras pendant 4 h sur Android (tablette de référence) ;
-  - 8 caméras sur PC de référence ;
+  - 4 caméras pendant 4 h sur le PC minimal ;
+  - 8 caméras (dont des caméras simulées) sur le PC recommandé ;
   - tally correct à 100 % (sur 1 000 commutations automatisées) ;
   - mémoire stable.
 
@@ -85,7 +85,7 @@ Prototypes jetables, chacun avec une question précise et un critère de réussi
 - Bibliothèque de médias et playlists ; titres avancés et bibliothèque de modèles.
 - Chroma key, correction colorimétrique.
 - Projets complets et modèles de projets.
-- Contrôle distant des caméras ; modes Monitor et Remote.
+- Contrôle distant des caméras ; contrôles pro et intercom côté Zu Camera ; modes Monitor et Remote **sur desktop** (un 2e PC ou un portable).
 - Intercom (push-to-talk, groupes, messages).
 - Webcams USB et cartes d'acquisition (Windows en priorité), entrées RTSP/RTMP/SRT, capture d'écran.
 
@@ -100,11 +100,24 @@ Prototypes jetables, chacun avec une question précise et un critère de réussi
 
 - Campagnes d'endurance, de charge, de pertes réseau, de surchauffe et de récupération.
 - Optimisation énergétique ; audit de sécurité ; documentation utilisateur et technique.
-- Signature du code ; distribution Play Store et installateur Windows (MSIX ou MSI) ; programme bêta en conditions réelles (cultes, conférences).
+- Signature du code ; installateur Windows (MSIX ou MSI) ; Zu Camera sur Play Store (et APK signé pour la bêta) ; programme bêta en conditions réelles (cultes, conférences).
+
+### PHASE 9 — ZU ANDROID COMPLET · ~16 à 20 semaines
+
+- **Backends Android de la régie** : décodage AMediaCodec vers texture OES, compositeur GLES 3.1 (implémentation Android de `IGpuDevice`), encodage via surface d'entrée, Oboe côté régie, Budget Manager avec contraintes thermiques de la tablette.
+- **Interface tactile** : régie Simple (téléphone et tablette) et régie Pro (tablette), à partir des écrans Flutter du desktop adaptés au toucher.
+- **Modes Monitor et Remote** sur téléphone.
+- **Fusion** de Zu Camera dans le binaire à 4 modes (ou maintien de deux applications : décision à prendre en fin de Phase 8).
+- Sortie sur 2e écran Android (API Presentation).
+- **Porte** :
+  - tablette de référence : 4 caméras pendant 4 h en mode Pro ;
+  - téléphone de référence : 2 à 3 caméras en mode Simple ;
+  - non-régression complète du desktop.
 
 **Ordre de grandeur cumulé (indicatif)** :
-- Phases 0 à 5 (produit exploitable : multicaméra, mixage, audio, enregistrement, multistreaming) : **environ 12 à 15 mois** ;
-- Phases 0 à 8 : **environ 24 à 30 mois**, avec l'équipe supposée.
+- Phases 0 à 5 (**Zu Desktop exploitable** + Zu Camera : multicaméra, mixage, audio, enregistrement, multistreaming) : **environ 11 à 14 mois**. Le gain par rapport au plan précédent vient du fait qu'une seule régie est développée.
+- Phases 0 à 8 (desktop stabilisé et distribué) : **environ 22 à 28 mois**.
+- Phase 9 (Zu Android complet) : **+4 à 5 mois**, soit **environ 26 à 33 mois** au total, avec l'équipe supposée.
 
 Avec une équipe plus petite, ces durées s'allongent à peu près proportionnellement.
 
@@ -133,6 +146,7 @@ Avec une équipe plus petite, ces durées s'allongent à peu près proportionnel
 | 6 | Playlists et fin → action ; chroma ; projets (création, duplication, import/export, migration) ; droits des rôles ; intercom | Commandes concurrentes depuis 3 télécommandes ; révocation pendant le direct ; intercom jamais présent dans PGM (analyse automatique du signal) | Latence de l'intercom |
 | 7 | Replay (5, 10, 15, 30 s, ralenti) ; ISO ; Clean ; macros ; MIDI ; relais | Perte du relais ; macro interrompue ; ISO avec caméra qui se reconnecte | Décalage d'alignement des ISO entre eux |
 | 8 | Recette complète par cas d'usage (culte, conférence, match…) | Endurance 8 h × 5 ; chambre chaude ou soleil ; 15 appareils ; récupération après crash ; audit de sécurité | Rapport de qualification final par configuration matérielle |
+| 9 | Toute la matrice des phases 2 à 7 rejouée sur la tablette et le téléphone utilisés comme régie | Thermique de la tablette-régie sur 4 h ; interruption par l'OS (appel, mise en veille, changement de réseau) | Nombre de caméras qualifiées par appareil-régie |
 
 **Tests de non-régression des invariants (§3 du README)** : I-1 à I-8 ont chacun au moins un test automatisé, exécuté à chaque version.
 
@@ -154,7 +168,7 @@ Les valeurs ci-dessous sont des **hypothèses de départ**. La Phase 0 et la Pha
 | Stockage | 8 Go libres (si enregistrement local) | 64 Go+ |
 | Accessoires | Chargeur pendant la production | Alimentation USB-C, support avec ventilation, casque filaire pour l'intercom |
 
-### 17.2 Régie Android (tablette)
+### 17.2 Régie Android (tablette) — concerne la Phase 9
 
 | | Minimale **[HYPOTHÈSE]** | Recommandée **[HYPOTHÈSE]** |
 |---|---|---|

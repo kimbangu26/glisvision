@@ -33,7 +33,7 @@ Aucune performance de ce dossier n'a été mesurée. Les chiffres sont des **bud
 ### 2.1 Les décisions structurantes
 
 1. **Cœur natif unique en C++20, nommé « Zu Core »**, partagé entre Android et Windows. Il contient tous les moteurs : transport, synchronisation, composition, audio, encodage, enregistrement, diffusion et état de production. **[DÉCISION PROPOSÉE]**
-2. **Backends matériels natifs par plateforme, sans couche générique lourde** :
+2. **Backends matériels natifs par plateforme, sans couche générique lourde**. Le desktop Windows passe en premier, Android ensuite (voir §2.4) :
    - Android : Camera2, MediaCodec, OpenGL ES 3.x, AAudio via Oboe ;
    - Windows : Media Foundation et D3D11 Video, Direct3D 11, WASAPI.
    **[DÉCISION PROPOSÉE]**
@@ -57,13 +57,27 @@ Aucune performance de ce dossier n'a été mesurée. Les chiffres sont des **bud
 
 | # | Question | Ma recommandation |
 |---|---|---|
-| A1 | Couche d'interface : Flutter (BSD, un seul code Android + Windows) ou Qt 6 Quick (LGPL/commercial, intégration GPU plus directe) ? | **Flutter**, sous réserve du spike P0-4 (textures externes sur Android et Windows). Qt Quick reste la solution de repli. |
-| A2 | Plateforme de la première régie : Android ou Windows ? | **Les deux dès la Phase 2.** Les caméras Android et la régie Android sont développées en premier, le backend Windows suit dès la Phase 2 pour éviter une surprise de portabilité tardive. |
+| A1 | Couche d'interface : Flutter (BSD, un seul code Android + Windows) ou Qt 6 Quick (LGPL/commercial, intégration GPU plus directe) ? | **Flutter**, sous réserve du spike P0-4, **à mener d'abord sur Windows** (partage de textures D3D11), puisque la régie desktop passe en premier. Qt Quick reste la solution de repli. |
+| A2 | Ordre des plateformes | ✅ **TRANCHÉ par Gaston (2 déc. 2026) : application desktop d'abord, puis application Android.** Voir §2.4. |
 | A3 | Codec audio du transport : Opus (léger, faible latence) ou PCM (sans perte, ~1,5 Mb/s par caméra) ? | **Opus 48 kHz à 192–256 kb/s** par défaut, PCM en option ultérieure. |
 | A4 | Serveur de relais multistream : composant Zu autonome, ou intégration à l'infrastructure xGO LIVE NEXT ? | Un **relais Zu autonome et minimal** (ingestion SRT, remultiplexage vers RTMP/RTMPS sans réencodage), conçu pour pouvoir être hébergé par xGO LIVE NEXT. |
 | A5 | iOS : hors périmètre confirmé ? | **Hors périmètre** pour la version 1. Le cœur C++ ne l'empêche pas pour la suite. |
 | A6 | Équipe et calendrier réels | Nécessaires pour transformer les efforts indicatifs du fichier 04 en planning. |
 | A7 | Statut juridique de Zu : GLIS VISION ou xGo Africa ? | À clarifier avant toute distribution publique (licences, signature du code, comptes des magasins d'applications). |
+
+### 2.4 Ordre des plateformes (décision validée)
+
+| Livrable | Contenu | Calendrier |
+|---|---|---|
+| **Zu Desktop (Windows)** | Régie complète (Simple et Pro), sortie 2e écran, enregistrement, diffusion, supervision | Phases 0 à 8 : produit principal |
+| **Zu Camera (Android)** — application compagnon | **Mode Caméra uniquement** : capture, encodage, transmission, tally, puis contrôles pro, intercom et enregistrement local au fil des phases | Dès la Phase 1, car c'est la source du signal. Sans elle, la régie desktop n'a rien à recevoir. |
+| **Zu Android** — application complète | Régie Android (tablette et téléphone), modes Monitor et Remote, fusion avec Zu Camera en un seul binaire à 4 modes | **Phase 9**, après la stabilisation du desktop |
+
+**Conséquences techniques** :
+- Les backends Windows (D3D11, Media Foundation, WASAPI) deviennent le chemin critique. Les backends Android de la régie (décodage, compositeur GLES, Oboe côté régie) sont reportés.
+- **Garde-fou de portabilité** : le Core reste compilé pour Android en CI **dès le premier jour**, avec ses tests unitaires exécutés sur un émulateur ou un appareil. Ainsi, aucune dépendance propre à Windows ne s'infiltre dans les moteurs, et le portage de la Phase 9 se limite aux backends et à l'interface tactile.
+- **Monitor et Remote** : en attendant l'application Android complète, ils sont proposés sur desktop en Phase 6. L'API WebSocket permet aussi une télécommande Companion ou Stream Deck dès la Phase 7.
+- Le test du mode Caméra Android commence dès la Phase 1 sur la matrice de téléphones, mais **la tablette-régie Android n'est qualifiée qu'en Phase 9**.
 
 ## 3. Philosophie traduite en invariants techniques
 
