@@ -59,6 +59,7 @@ Aucune performance de ce dossier n'a été mesurée. Les chiffres sont des **bud
 |---|---|---|
 | A1 | Couche d'interface : Flutter (BSD, un seul code Android + Windows) ou Qt 6 Quick (LGPL/commercial, intégration GPU plus directe) ? | **Flutter**, sous réserve du spike P0-4, **à mener d'abord sur Windows** (partage de textures D3D11), puisque la régie desktop passe en premier. Qt Quick reste la solution de repli. |
 | A2 | Ordre des plateformes | ✅ **TRANCHÉ par Gaston (2 déc. 2026) : application desktop d'abord, puis application Android.** Voir §2.4. |
+| A2-bis | Systèmes desktop | ✅ **TRANCHÉ par Gaston (2 déc. 2026) : Windows uniquement pour l'instant.** macOS et Linux restent des évolutions futures (fichier 04, §18). |
 | A3 | Codec audio du transport : Opus (léger, faible latence) ou PCM (sans perte, ~1,5 Mb/s par caméra) ? | **Opus 48 kHz à 192–256 kb/s** par défaut, PCM en option ultérieure. |
 | A4 | Serveur de relais multistream : composant Zu autonome, ou intégration à l'infrastructure xGO LIVE NEXT ? | Un **relais Zu autonome et minimal** (ingestion SRT, remultiplexage vers RTMP/RTMPS sans réencodage), conçu pour pouvoir être hébergé par xGO LIVE NEXT. |
 | A5 | iOS : hors périmètre confirmé ? | **Hors périmètre** pour la version 1. Le cœur C++ ne l'empêche pas pour la suite. |

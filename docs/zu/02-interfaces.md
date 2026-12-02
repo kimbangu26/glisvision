@@ -6,6 +6,14 @@ Les maquettes ci-dessous sont des **wireframes** : elles fixent la disposition, 
 
 ---
 
+**Maquettes visuelles (v0.1, 2 déc. 2026)** : canevas privé « Zu — Maquettes » sur claude.ai, contenant 27 planches :
+- 15 écrans Zu Desktop (Windows) ;
+- 6 écrans Zu Camera (Android) ;
+- 4 écrans Zu Android (Phase 9) ;
+- 2 composants (vignette vidéo avec tally, tranche audio).
+
+La Régie PRO et la Régie SIMPLE y sont cliquables. Les wireframes ci-dessous restent la référence de structure.
+
 ## 9. Principes d'interface
 
 - **Thème sombre de production.**
