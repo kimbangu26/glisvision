@@ -1,0 +1,121 @@
+// Sources vidéo du spike : caméras SRT (Zu Camera) et fichiers TS rejoués en temps réel.
+// Chaque source a son propre fil : réception -> démultiplexage -> décodage GPU -> « dernière image ».
+// Une source lente ou perdue ne bloque ni les autres ni le compositeur (invariant I-2).
+#pragma once
+#include <atomic>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "../common/h264.h"
+#include "../common/ts.h"
+#include "mf_decoder.h"
+
+namespace zu {
+
+struct SourceStats {
+    double decodeFps = 0;
+    double inputMbps = 0;
+    double avgDecodeMs = 0;       // temps CPU mur d'un appel decode() (soumission GPU comprise)
+    uint64_t framesDecoded = 0;
+    uint64_t decodeErrors = 0;
+    uint64_t ccErrors = 0;
+    uint64_t droppedPes = 0;
+    int width = 0, height = 0;
+    bool connected = false;
+    std::string transport;        // statistiques SRT (RTT, pertes) le cas échéant
+};
+
+class Source {
+public:
+    explicit Source(GpuContext& gpu, std::string label) : gpu_(gpu), label_(std::move(label)) {}
+    virtual ~Source() = default;
+    virtual void stop() = 0;
+
+    const std::string& label() const { return label_; }
+    FramePtr latest() {
+        std::lock_guard<std::mutex> lk(mu_);
+        return latest_;
+    }
+    SourceStats snapshot();          // remet les compteurs de débit à zéro (appel ~1 fois/s)
+
+protected:
+    // Pousse des octets TS ; décode les unités vidéo complètes.
+    void feedTs(const uint8_t* p, size_t n);
+    // Décode une unité d'accès (initialise le décodeur sur le premier SPS rencontré).
+    void decodeAu(const uint8_t* au, size_t n, int64_t pts90k);
+    virtual std::string transportStats() { return {}; }
+
+    GpuContext& gpu_;
+    std::string label_;
+    std::atomic<bool> running_{true};
+    std::atomic<bool> connected_{false};
+
+private:
+    std::unique_ptr<TsDemuxer> demux_;
+    std::unique_ptr<MfH264Decoder> decoder_;
+    bool decoderFailed_ = false;
+    SpsInfo sps_;
+    std::mutex mu_;
+    FramePtr latest_;
+    std::atomic<uint64_t> frames_{0}, bytes_{0}, errors_{0};
+    std::atomic<double> decodeMsAcc_{0};
+    uint64_t lastFrames_ = 0, lastBytes_ = 0;
+    double lastDecodeMsAcc_ = 0;
+    int64_t lastSnapshotTick_ = 0;
+};
+
+// Fichier .ts lu en mémoire puis rejoué en boucle au rythme de ses PTS.
+// Plusieurs FileSource peuvent partager le même fichier : test de capacité (N décodeurs simultanés).
+class FileSource : public Source {
+public:
+    struct Au { std::vector<uint8_t> data; int64_t pts; };
+    static std::shared_ptr<const std::vector<Au>> load(const std::string& path);
+
+    FileSource(GpuContext& gpu, std::string label, std::shared_ptr<const std::vector<Au>> aus);
+    ~FileSource() override { stop(); }
+    void stop() override;
+
+private:
+    void run();
+    std::shared_ptr<const std::vector<Au>> aus_;
+    std::thread thread_;
+};
+
+// Connexion SRT acceptée par la régie (une caméra = un appelant, identifié par son streamid).
+class SrtSource : public Source {
+public:
+    SrtSource(GpuContext& gpu, std::string label, int socket);
+    ~SrtSource() override { stop(); }
+    void stop() override;
+
+protected:
+    std::string transportStats() override;
+
+private:
+    void run();
+    int sock_;
+    std::thread thread_;
+};
+
+// Écoute SRT : un port, plusieurs caméras.
+class SrtListener {
+public:
+    using OnSource = std::function<void(std::unique_ptr<Source>)>;
+    bool start(GpuContext& gpu, int port, int latencyMs, OnSource onSource);
+    void stop();
+    ~SrtListener() { stop(); }
+
+private:
+    void run();
+    GpuContext* gpu_ = nullptr;
+    int listener_ = -1;
+    int port_ = 0;
+    OnSource onSource_;
+    std::atomic<bool> running_{false};
+    std::thread thread_;
+};
+
+}  // namespace zu

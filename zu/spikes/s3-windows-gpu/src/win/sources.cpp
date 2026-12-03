@@ -1,0 +1,218 @@
+#include "sources.h"
+
+#include <winsock2.h>
+#include <ws2tcpip.h>
+
+#include <chrono>
+#include <fstream>
+
+#include <srt.h>
+
+namespace zu {
+
+namespace {
+int64_t nowTick() { return std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+}  // namespace
+
+// ================================================================ Source
+
+void Source::feedTs(const uint8_t* p, size_t n) {
+    bytes_ += n;
+    if (!demux_) {
+        demux_ = std::make_unique<TsDemuxer>([this](EsFrame&& f) {
+            if (f.streamType == 0x1B) decodeAu(f.data.data(), f.data.size(), f.pts);
+            // L'audio sera traité au spike suivant (WASAPI) : ignoré ici.
+        });
+    }
+    demux_->push(p, n);
+}
+
+void Source::decodeAu(const uint8_t* au, size_t n, int64_t pts90k) {
+    if (decoderFailed_) return;
+    if (!decoder_) {
+        // On attend une image clé portant le SPS pour connaître la taille.
+        if (!isKeyFrame(au, n) || !findSps(au, n, sps_)) return;
+        auto d = std::make_unique<MfH264Decoder>();
+        if (!d->init(gpu_, sps_.width, sps_.height)) {
+            std::fprintf(stderr, "[%s] initialisation du décodeur impossible\n", label_.c_str());
+            decoderFailed_ = true;
+            return;
+        }
+        std::printf("[%s] décodeur matériel prêt : %dx%d (profil %d, niveau %d)\n", label_.c_str(), sps_.width, sps_.height,
+                    sps_.profileIdc, sps_.levelIdc);
+        decoder_ = std::move(d);
+    }
+    const int64_t t0 = nowTick();
+    const bool ok = decoder_->decode(au, n, pts90k, [this](FramePtr f) {
+        ++frames_;
+        std::lock_guard<std::mutex> lk(mu_);
+        latest_ = std::move(f);
+    });
+    decodeMsAcc_ = decodeMsAcc_ + double(nowTick() - t0) / 1000.0;
+    if (!ok) ++errors_;
+}
+
+SourceStats Source::snapshot() {
+    SourceStats s;
+    const int64_t now = nowTick();
+    const double dt = lastSnapshotTick_ ? double(now - lastSnapshotTick_) / 1e6 : 1.0;
+    lastSnapshotTick_ = now;
+    const uint64_t f = frames_, b = bytes_;
+    const double acc = decodeMsAcc_;
+    s.decodeFps = double(f - lastFrames_) / dt;
+    s.inputMbps = double(b - lastBytes_) * 8.0 / dt / 1e6;
+    s.avgDecodeMs = f > lastFrames_ ? (acc - lastDecodeMsAcc_) / double(f - lastFrames_) : 0;
+    lastFrames_ = f;
+    lastBytes_ = b;
+    lastDecodeMsAcc_ = acc;
+    s.framesDecoded = f;
+    s.decodeErrors = errors_;
+    if (demux_) { s.ccErrors = demux_->stats().ccErrors; s.droppedPes = demux_->stats().droppedPes; }
+    s.width = sps_.width;
+    s.height = sps_.height;
+    s.connected = connected_;
+    s.transport = transportStats();
+    return s;
+}
+
+// ================================================================ FileSource
+
+std::shared_ptr<const std::vector<FileSource::Au>> FileSource::load(const std::string& path) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in) { std::fprintf(stderr, "[fichier] impossible d'ouvrir %s\n", path.c_str()); return nullptr; }
+    std::vector<uint8_t> ts((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    auto aus = std::make_shared<std::vector<Au>>();
+    TsDemuxer dm([&](EsFrame&& f) {
+        if (f.streamType == 0x1B) aus->push_back({std::move(f.data), f.pts});
+    });
+    dm.push(ts.data(), ts.size());
+    dm.flush();
+    if (aus->empty()) { std::fprintf(stderr, "[fichier] aucune vidéo H.264 dans %s\n", path.c_str()); return nullptr; }
+    std::printf("[fichier] %s : %zu images H.264\n", path.c_str(), aus->size());
+    return aus;
+}
+
+FileSource::FileSource(GpuContext& gpu, std::string label, std::shared_ptr<const std::vector<Au>> aus)
+    : Source(gpu, std::move(label)), aus_(std::move(aus)) {
+    connected_ = true;
+    thread_ = std::thread([this] { run(); });
+}
+
+void FileSource::stop() {
+    running_ = false;
+    if (thread_.joinable()) thread_.join();
+}
+
+void FileSource::run() {
+    const auto& aus = *aus_;
+    const int64_t first = aus.front().pts;
+    const int64_t span = aus.back().pts - first + 3000;   // durée d'une boucle (90 kHz)
+    const auto start = std::chrono::steady_clock::now();
+    int64_t loopOffset = 0;
+    size_t i = 0;
+    while (running_) {
+        const int64_t pts = aus[i].pts - first + loopOffset;
+        const auto due = start + std::chrono::microseconds(pts * 100 / 9);
+        std::this_thread::sleep_until(due);
+        decodeAu(aus[i].data.data(), aus[i].data.size(), pts);
+        if (++i == aus.size()) { i = 0; loopOffset += span; }
+    }
+}
+
+// ================================================================ SRT
+
+SrtSource::SrtSource(GpuContext& gpu, std::string label, int socket) : Source(gpu, std::move(label)), sock_(socket) {
+    connected_ = true;
+    thread_ = std::thread([this] { run(); });
+}
+
+void SrtSource::stop() {
+    running_ = false;
+    srt_close(sock_);
+    if (thread_.joinable()) thread_.join();
+}
+
+void SrtSource::run() {
+    char buf[1500];
+    while (running_) {
+        const int n = srt_recvmsg(sock_, buf, sizeof buf);
+        if (n <= 0) {
+            if (running_) std::printf("[%s] déconnecté : %s\n", label_.c_str(), srt_getlasterror_str());
+            break;
+        }
+        feedTs(reinterpret_cast<const uint8_t*>(buf), size_t(n));
+    }
+    connected_ = false;   // la dernière image reste affichée (gel) ; le compositeur l'indique
+}
+
+std::string SrtSource::transportStats() {
+    if (!connected_) return "déconnecté";
+    SRT_TRACEBSTATS st{};
+    if (srt_bstats(sock_, &st, 1) != 0) return {};
+    char line[160];
+    std::snprintf(line, sizeof line, "RTT %.1f ms, perdus %d, jetés %d, %.2f Mb/s", st.msRTT, st.pktRcvLoss, st.pktRcvDrop, st.mbpsRecvRate);
+    return line;
+}
+
+bool SrtListener::start(GpuContext& gpu, int port, int latencyMs, OnSource onSource) {
+    gpu_ = &gpu;
+    port_ = port;
+    onSource_ = std::move(onSource);
+    listener_ = srt_create_socket();
+    if (listener_ == SRT_INVALID_SOCK) { std::fprintf(stderr, "[srt] %s\n", srt_getlasterror_str()); return false; }
+    int live = SRTT_LIVE;
+    srt_setsockflag(listener_, SRTO_TRANSTYPE, &live, sizeof live);
+    srt_setsockflag(listener_, SRTO_RCVLATENCY, &latencyMs, sizeof latencyMs);
+    sockaddr_in sa{};
+    sa.sin_family = AF_INET;
+    sa.sin_port = htons(uint16_t(port));
+    sa.sin_addr.s_addr = INADDR_ANY;
+    if (srt_bind(listener_, reinterpret_cast<sockaddr*>(&sa), sizeof sa) == SRT_ERROR ||
+        srt_listen(listener_, 16) == SRT_ERROR) {
+        std::fprintf(stderr, "[srt] écoute sur le port %d impossible : %s\n", port, srt_getlasterror_str());
+        srt_close(listener_);
+        listener_ = -1;
+        return false;
+    }
+    std::printf("[srt] en écoute sur UDP %d (latence %d ms)\n", port, latencyMs);
+    running_ = true;
+    thread_ = std::thread([this] { run(); });
+    return true;
+}
+
+void SrtListener::run() {
+    while (running_) {
+        sockaddr_storage peer{};
+        int len = sizeof peer;
+        const SRTSOCKET c = srt_accept(listener_, reinterpret_cast<sockaddr*>(&peer), &len);
+        if (c == SRT_INVALID_SOCK) {
+            if (running_) std::fprintf(stderr, "[srt] accept : %s\n", srt_getlasterror_str());
+            break;
+        }
+        char sid[512] = {};
+        int sidLen = sizeof sid - 1;
+        srt_getsockflag(c, SRTO_STREAMID, sid, &sidLen);
+        char ip[64] = "?";
+        if (peer.ss_family == AF_INET)
+            inet_ntop(AF_INET, &reinterpret_cast<sockaddr_in*>(&peer)->sin_addr, ip, sizeof ip);
+        // streamid attendu : "#!::r=zu/<camera>/<flux>,m=publish" (format SRT Access Control)
+        std::string id(sid, size_t(std::max(0, sidLen)));
+        std::string label = id;
+        if (const auto r = id.find("r="); r != std::string::npos) {
+            const auto end = id.find(',', r);
+            label = id.substr(r + 2, end == std::string::npos ? std::string::npos : end - (r + 2));
+        }
+        if (label.empty()) label = "srt:" + std::to_string(port_);
+        label += std::string(" @") + ip;
+        std::printf("[srt] connexion acceptée : %s (streamid \"%s\")\n", label.c_str(), id.c_str());
+        onSource_(std::make_unique<SrtSource>(*gpu_, label, c));
+    }
+}
+
+void SrtListener::stop() {
+    if (!running_.exchange(false)) return;
+    srt_close(listener_);
+    if (thread_.joinable()) thread_.join();
+}
+
+}  // namespace zu

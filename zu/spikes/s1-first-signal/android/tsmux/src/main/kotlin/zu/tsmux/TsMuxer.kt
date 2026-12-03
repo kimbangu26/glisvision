@@ -12,6 +12,7 @@ package zu.tsmux
  *    rejoint en cours de flux démarre à la première image clé suivante) ;
  *  - un PES par unité d'accès vidéo et un PES par trame AAC ;
  *  - PCR sur le premier paquet de chaque image vidéo ;
+ *  - longueur PES vidéo renseignée si ≤ 65535 octets (0 = non bornée au-delà) ;
  *  - un AUD (NAL 9) est inséré si l'unité d'accès n'en contient pas, ce que
  *    plusieurs démultiplexeurs TS exigent et que MediaCodec ne produit pas.
  *
@@ -48,7 +49,9 @@ class TsMuxer(
     fun writeVideo(accessUnit: ByteArray, ptsTicks: Long, dtsTicks: Long = ptsTicks, keyFrame: Boolean) {
         if (keyFrame || !tablesSent) writeTables()
         val au = if (AnnexB.hasAud(accessUnit)) accessUnit else AnnexB.AUD + accessUnit
-        val pes = buildPes(0xE0, au, ptsTicks, dtsTicks, boundedLength = false)
+        // Longueur PES déclarée dès qu'elle tient sur 16 bits : le récepteur sait alors que
+        // l'image est complète sans attendre la suivante (sinon +1 image de latence).
+        val pes = buildPes(0xE0, au, ptsTicks, dtsTicks, boundedLength = true)
         val pcr = (dtsTicks - pcrLeadTicks).coerceAtLeast(0) * 300
         writePes(VIDEO_PID, pes, pcr, randomAccess = keyFrame)
     }

@@ -20,6 +20,7 @@
 |---|---|
 | Muxer MPEG-TS (`android/tsmux`) | ✅ **Vérifié** : 4 tests JVM. Un H.264 (sans AUD, comme MediaCodec) et un AAC ADTS générés par ffmpeg sont multiplexés, puis relus par `ffprobe` et décodés par `ffmpeg` sans aucune erreur : 120/120 images, 189/189 trames audio. |
 | CRC-32/MPEG-2, continuité, regroupement 7 × 188 o | ✅ Vérifié (tests unitaires) |
+| Longueur PES vidéo renseignée (≤ 65 535 o) | ✅ Le récepteur sait qu'une image est complète sans attendre la suivante (−1 image de latence, sauf grosses images clés) ; relu par le démultiplexeur C++ du spike S3 |
 | Commande de réception ffmpeg/ffplay en listener SRT avec notre `streamid` | ✅ Vérifié en local : émetteur ffmpeg → listener ffmpeg, flux relu en h264 + aac |
 | Compilation de l'APK (`assembleDebug`) et lint Android | ✅ Compile, lint sans erreur |
 | Pipeline Camera2 → GL → MediaCodec → SRT (srtdroid) **sur appareil** | ❌ **Non testé** : à faire sur tes téléphones |
