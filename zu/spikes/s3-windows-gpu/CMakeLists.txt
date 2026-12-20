@@ -45,10 +45,15 @@ target_compile_definitions(zu_s3 PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AN
 target_include_directories(zu_s3 PRIVATE
     ${srt_SOURCE_DIR}/srtcore ${srt_SOURCE_DIR}/common ${srt_BINARY_DIR})
 target_link_libraries(zu_s3 PRIVATE zu_s3_common srt_static
-    d3d11 dxgi mfplat mf mfuuid ole32 oleaut32 winmm ws2_32 strmiids)
+    d3d11 dxgi mfplat mf ole32 oleaut32 winmm ws2_32)
+if(NOT MSVC)
+    # MinGW / Zig : les GUID viennent de src/win/guids.cpp ; libc++ et runtime liés statiquement.
+    target_link_libraries(zu_s3 PRIVATE uuid)
+    target_link_options(zu_s3 PRIVATE -static)
+endif()
 if(MSVC)
     target_compile_options(zu_s3 PRIVATE /W4 /utf-8 /permissive-)
     target_compile_options(zu_s3_common PRIVATE /utf-8)
     target_compile_options(zu_s3_tests PRIVATE /utf-8)
-    target_link_libraries(zu_s3 PRIVATE wmcodecdspuuid)
+    target_link_libraries(zu_s3 PRIVATE mfuuid strmiids wmcodecdspuuid)
 endif()

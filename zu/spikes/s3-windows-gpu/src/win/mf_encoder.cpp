@@ -85,7 +85,7 @@ bool MfH264Encoder::init(GpuContext& gpu, int width, int height, int fps, int bi
     ZU_TRY(mft_->ProcessMessage(MFT_MESSAGE_SET_D3D_MANAGER, reinterpret_cast<ULONG_PTR>(gpu.mfManager.Get())));
 
     ComPtr<ICodecAPI> api;
-    if (SUCCEEDED(mft_.As(&api))) {
+    if (SUCCEEDED(mft_->QueryInterface(IID_ICodecAPI, reinterpret_cast<void**>(api.ReleaseAndGetAddressOf())))) {
         setCodecValue(api.Get(), CODECAPI_AVLowLatencyMode, 1, "AVLowLatencyMode");
         setCodecValue(api.Get(), CODECAPI_AVEncCommonRateControlMode, eAVEncCommonRateControlMode_CBR, "CBR");
         setCodecValue(api.Get(), CODECAPI_AVEncCommonMeanBitRate, ULONG(bitrate), "MeanBitRate");

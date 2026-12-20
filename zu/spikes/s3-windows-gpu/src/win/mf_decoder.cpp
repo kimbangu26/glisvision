@@ -23,7 +23,7 @@ bool MfH264Decoder::init(GpuContext& gpu, int width, int height) {
     }
     attr->SetUINT32(MF_LOW_LATENCY, TRUE);
     ComPtr<ICodecAPI> codecApi;
-    if (SUCCEEDED(mft_.As(&codecApi))) {
+    if (SUCCEEDED(mft_->QueryInterface(IID_ICodecAPI, reinterpret_cast<void**>(codecApi.ReleaseAndGetAddressOf())))) {
         VARIANT v;
         VariantInit(&v);
         v.vt = VT_UI4;

@@ -37,10 +37,24 @@ La confirmation par profilage (GPUView, PIX ou Nsight) fait partie de la mesure 
 | Démultiplexeur TS, analyse SPS, muxer TS (C++ portable) | ✅ **Vérifié** sous Linux : 21 contrôles. 1080p ffmpeg → 60/60 images, SPS 1920×1080 (recadrage 1088), blocs aléatoires, perte de paquet détectée et image jetée, remultiplexage validé par ffprobe/ffmpeg |
 | Interopérabilité avec le muxer Kotlin de Zu Camera (S1) | ✅ Vérifié : 120 images, 189 trames AAC, SPS 640×360, aucune erreur |
 | Compilation de tout le code Windows (D3D11, Media Foundation, Win32) | ✅ Compilé en croisé (Zig/clang, cible x86_64-windows-gnu, `-Wall -Wextra` sans avertissement) et édition de liens réussie, **avec une libsrt factice**. La vraie libsrt est téléchargée par CMake chez toi |
-| Compilation MSVC (Visual Studio) | ❓ Pas encore faite : à faire sur ton PC |
+| Exécutable Windows complet avec la **vraie** libsrt 1.5.4 | ✅ Compilé en croisé (Zig/clang 22, x86_64-windows-gnu, liaison statique). Ne dépend que de DLL système Windows 10/11 : d3d11, dxgi, MFPlat, ole32, oleaut32, user32, winmm, ws2_32, UCRT |
+| Compilation MSVC (Visual Studio) | ❓ Pas encore faite (facultative : le binaire croisé suffit pour les mesures) |
 | Exécution sur un vrai GPU : décodage, composition, encodage, SRT | ❌ **Rien n'a encore tourné.** Aucune mesure n'existe |
 
-## 3. Construire (sur le PC Windows)
+## 3. Construire
+
+### 3.1 Depuis Linux (binaire précompilé, méthode utilisée pour le paquet livré)
+
+```bash
+python3 -m venv zigenv && zigenv/bin/pip install ziglang        # Zig 0.17 : clang + en-têtes/libs MinGW
+# Chaîne CMake : CMAKE_SYSTEM_NAME=Windows, compilateurs "zig cc/c++ -target x86_64-windows-gnu"
+cmake -S . -B build-win -G Ninja -DCMAKE_BUILD_TYPE=Release \
+      -DCMAKE_TOOLCHAIN_FILE=windows-zig.cmake \
+      -DFETCHCONTENT_SOURCE_DIR_SRT=/chemin/vers/srt-1.5.4      # sources libsrt (si GitHub inaccessible)
+cmake --build build-win
+```
+
+### 3.2 Sur le PC Windows (Visual Studio)
 
 Prérequis :
 1. **Visual Studio 2022 Build Tools**, charge de travail « Développement Desktop en C++ » :
