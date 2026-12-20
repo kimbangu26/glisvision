@@ -40,10 +40,19 @@ struct Options {
     int durationS = 0;
     bool headless = false;
     bool noEncode = false;
-    std::string out = "zu_s3_program.ts";
-    std::string csv = "zu_s3_stats.csv";
+    std::string out;   // vide : zu_s3_program_AAAAMMJJ-HHMMSS.ts (aucun écrasement d'une session à l'autre)
+    std::string csv;   // vide : zu_s3_stats_AAAAMMJJ-HHMMSS.csv
     bool list = false;
 };
+
+// Horodatage local AAAAMMJJ-HHMMSS pour les noms de fichiers par défaut.
+std::string stamp() {
+    SYSTEMTIME st;
+    GetLocalTime(&st);
+    char b[32];
+    std::snprintf(b, sizeof b, "%04u%02u%02u-%02u%02u%02u", st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
+    return b;
+}
 
 void usage() {
     std::printf(
@@ -57,11 +66,12 @@ void usage() {
         "  --bitrate KBPS         débit PROGRAM (défaut 8000)\n"
         "  --latency MS           latence SRT de réception (défaut 120)\n"
         "  --size WxH             taille PROGRAM / MULTIVIEW (défaut 1920x1080)\n"
-        "  --out F.ts             fichier de sortie PROGRAM (défaut zu_s3_program.ts)\n"
+        "  --out F.ts             fichier de sortie PROGRAM (défaut zu_s3_program_<date-heure>.ts)\n"
         "  --no-encode            sans encodage (mesure décodage + composition seuls)\n"
         "  --duration S           arrêt automatique après S secondes + résumé\n"
         "  --headless             sans fenêtre (banc de mesure)\n"
-        "  --csv F.csv            statistiques par seconde (défaut zu_s3_stats.csv)\n");
+        "  --csv F.csv            statistiques par seconde (défaut zu_s3_stats_<date-heure>.csv)\n\n"
+        "L'encodage PROGRAM ne démarre qu'à la première image reçue d'une source.\n");
 }
 
 bool parse(int argc, char** argv, Options& o) {
@@ -160,6 +170,9 @@ int main(int argc, char** argv) {
         return 0;
     }
     if (opt.srtPorts.empty() && opt.files.empty()) { usage(); return 1; }
+    const std::string runStamp = stamp();
+    if (opt.out.empty()) opt.out = "zu_s3_program_" + runStamp + ".ts";
+    if (opt.csv.empty()) opt.csv = "zu_s3_stats_" + runStamp + ".csv";
 
     GpuContext gpu;
     if (!gpu.init(opt.adapter)) return 1;
@@ -197,7 +210,7 @@ int main(int argc, char** argv) {
     std::unique_ptr<MfH264Encoder> enc;
     std::vector<ComPtr<ID3D11Texture2D>> nv12Ring;
     if (!opt.noEncode) {
-        outFile.open(opt.out, std::ios::binary);
+        // Le fichier n'est ouvert qu'à la première image (voir la boucle) : une régie sans source n'écrit rien.
         mux = std::make_unique<TsMuxer>([&](const uint8_t* p, size_t n) { outFile.write(reinterpret_cast<const char*>(p), std::streamsize(n)); });
         enc = std::make_unique<MfH264Encoder>();
         if (!enc->init(gpu, opt.width, opt.height, opt.fps, opt.bitrate, opt.encoder,
@@ -205,7 +218,8 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "Encodeur matériel indisponible : relancez avec --no-encode pour mesurer le reste\n");
             return 1;
         }
-        std::printf("Encodeur : %s, %d kb/s -> %s\n", enc->name().c_str(), opt.bitrate / 1000, opt.out.c_str());
+        std::printf("Encodeur : %s, %d kb/s -> %s (dès la première image reçue)\n", enc->name().c_str(), opt.bitrate / 1000,
+                    opt.out.c_str());
         // Anneau de surfaces NV12 : l'encodeur lit l'une pendant que le compositeur écrit la suivante.
         for (int i = 0; i < 8; ++i) {
             auto t = comp.createNv12();
@@ -242,11 +256,14 @@ int main(int argc, char** argv) {
     csv << "t_s,source,width,height,decode_fps,input_mbps,decode_ms,cc_errors,dropped_pes,decode_errors,compose_gpu_ms,enc_fps,enc_latency_ms,enc_dropped\n";
 
     std::printf("\nEn route. Fenêtre : touches 1-9 = source vers PROGRAM, Échap = quitter.\n\n");
+    std::fflush(stdout);   // console redirigée vers un fichier : journal lisible en direct
     const auto period = std::chrono::nanoseconds(1'000'000'000LL / opt.fps);
     const auto t0 = std::chrono::steady_clock::now();
     auto nextFrame = t0;
     auto nextStats = t0 + std::chrono::seconds(1);
     int64_t frameIndex = 0;
+    int64_t encIndex = 0;       // images soumises à l'encodeur (PTS continus depuis la première image)
+    bool encStarted = false;
     uint64_t lastEncOut = 0;
     int ringPos = 0;
     double sumCompose = 0;
@@ -268,18 +285,33 @@ int main(int argc, char** argv) {
         }
 
         comp.gpuTimerBegin();
-        comp.clear(comp.multiview(), 0.03f, 0.035f, 0.04f);
         const int n = int(frames.size());
+        const int sel = std::min(gSelected.load(), std::max(0, n - 1));
+        // Toutes les opérations 3D (effacements, cadre) d'abord, puis tous les blits du processeur vidéo :
+        // alterner les deux moteurs coûte une synchronisation (≈ 2 ms mesurées sur Intel UHD 620).
+        comp.clear(comp.multiview(), 0.03f, 0.035f, 0.04f);
+        // Repère « à l'antenne » : cadre rouge autour de la source PROGRAM dans la mosaïque. Il est tracé
+        // hors du rectangle de l'image, que le blit ci-dessous est seul à toucher.
+        if (n > 0 && frames[size_t(sel)]) {
+            const auto& f = *frames[size_t(sel)];
+            comp.outline(comp.multiview(), Compositor::fitRect(f.width, f.height, tile(sel, n, opt.width, opt.height)), 6, 0.9f,
+                         0.1f, 0.1f);
+        }
+        comp.clear(comp.program());
         for (int i = 0; i < n; ++i)
             if (frames[size_t(i)]) comp.blit(*frames[size_t(i)], comp.multiview(), tile(i, n, opt.width, opt.height));
-        const int sel = std::min(gSelected.load(), std::max(0, n - 1));
-        comp.clear(comp.program());
         if (n > 0 && frames[size_t(sel)]) comp.blit(*frames[size_t(sel)], comp.program(), RECT{0, 0, opt.width, opt.height});
-        if (enc) {
+        if (enc && !encStarted && std::any_of(frames.begin(), frames.end(), [](const FramePtr& f) { return bool(f); })) {
+            outFile.open(opt.out, std::ios::binary);
+            encStarted = true;
+            std::printf("PROGRAM : première image reçue, encodage démarré -> %s\n", opt.out.c_str());
+        }
+        if (enc && encStarted) {
             ID3D11Texture2D* target = nv12Ring[size_t(ringPos)].Get();
             ringPos = (ringPos + 1) % int(nv12Ring.size());
             comp.toNv12(comp.program(), target);
-            enc->submit(target, frameIndex * 90000 / opt.fps);
+            enc->submit(target, encIndex * 90000 / opt.fps);
+            ++encIndex;
         }
         comp.gpuTimerEnd();
         sumCompose += comp.lastGpuMs();
@@ -318,6 +350,7 @@ int main(int argc, char** argv) {
                     << composeMs << ',' << encFps << ',' << (enc ? enc->avgLatencyMs() : 0) << ',' << (enc ? enc->dropped() : 0) << '\n';
             }
             csv.flush();
+            std::fflush(stdout);
             if (hwnd) {
                 wchar_t title[200];
                 swprintf(title, 200, L"Zu S3 — MULTIVIEW — %d sources — composition %.2f ms — PROGRAM : source %d", int(sources.size()),
@@ -334,9 +367,12 @@ int main(int argc, char** argv) {
         std::lock_guard<std::mutex> lk(srcMu);
         for (auto& s : sources) s->stop();
     }
-    if (enc) {
+    if (enc && !encStarted) {
         enc->stop();
-        std::printf("Encodeur : %llu images entrées, %llu sorties, %llu jetées, %.1f Mo écrits dans %s\n",
+        std::printf("Encodeur : aucune image reçue, aucun fichier PROGRAM écrit\n");
+    } else if (enc) {
+        enc->stop();
+        std::printf("Encodeur : %llu images entrées, %llu sorties, %llu jetées (file pleine), %.1f Mo écrits dans %s\n",
                     static_cast<unsigned long long>(enc->framesIn()), static_cast<unsigned long long>(enc->framesOut()),
                     static_cast<unsigned long long>(enc->dropped()), double(enc->bytesOut()) / 1e6, opt.out.c_str());
     }

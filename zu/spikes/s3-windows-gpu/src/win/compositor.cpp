@@ -29,6 +29,7 @@ bool Compositor::init(GpuContext& gpu, int width, int height) {
     pgm_ = makeTex(gpu.device.Get(), w_, h_, DXGI_FORMAT_B8G8R8A8_UNORM, bind);
     mv_ = makeTex(gpu.device.Get(), w_, h_, DXGI_FORMAT_B8G8R8A8_UNORM, bind);
     if (!pgm_ || !mv_) { std::fprintf(stderr, "[compositeur] création des surfaces BGRA impossible\n"); return false; }
+    if (FAILED(gpu.ctx.As(&ctx1_))) std::printf("[compositeur] D3D11.1 indisponible : pas de cadre PROGRAM dans MULTIVIEW\n");
 
     for (int i = 0; i < kQ; ++i) {
         D3D11_QUERY_DESC qd{D3D11_QUERY_TIMESTAMP_DISJOINT, 0};
@@ -89,11 +90,40 @@ ID3D11VideoProcessorOutputView* Compositor::outputView(Vp& vp, ID3D11Texture2D* 
     return outViews_.emplace(key, ov).first->second.Get();
 }
 
+ID3D11RenderTargetView* Compositor::rtv(ID3D11Texture2D* bgra) {
+    auto& v = rtvs_[bgra];
+    if (!v) gpu_->device->CreateRenderTargetView(bgra, nullptr, &v);
+    return v.Get();
+}
+
 void Compositor::clear(ID3D11Texture2D* bgra, float r, float g, float b) {
-    auto& rtv = rtvs_[bgra];
-    if (!rtv) gpu_->device->CreateRenderTargetView(bgra, nullptr, &rtv);
     const float c[4] = {r, g, b, 1.f};
-    if (rtv) gpu_->ctx->ClearRenderTargetView(rtv.Get(), c);
+    if (auto* v = rtv(bgra)) gpu_->ctx->ClearRenderTargetView(v, c);
+}
+
+RECT Compositor::fitRect(int fw, int fh, RECT dst) {
+    const LONG dw = dst.right - dst.left, dh = dst.bottom - dst.top;
+    LONG w = dw, h = LONG(int64_t(dw) * fh / std::max(1, fw));
+    if (h > dh) { h = dh; w = LONG(int64_t(dh) * fw / std::max(1, fh)); }
+    RECT r{dst.left + (dw - w) / 2, dst.top + (dh - h) / 2, 0, 0};
+    r.right = r.left + w;
+    r.bottom = r.top + h;
+    return r;
+}
+
+void Compositor::outline(ID3D11Texture2D* bgra, RECT r, int t, float red, float green, float blue) {
+    auto* v = rtv(bgra);
+    if (!ctx1_ || !v || t <= 0) return;
+    const LONG L = std::max<LONG>(0, r.left - t), T = std::max<LONG>(0, r.top - t);
+    const LONG R = std::min<LONG>(w_, r.right + t), B = std::min<LONG>(h_, r.bottom + t);
+    const D3D11_RECT bands[4] = {
+        {L, T, R, r.top},          // haut
+        {L, r.bottom, R, B},       // bas
+        {L, r.top, r.left, r.bottom},   // gauche
+        {r.right, r.top, R, r.bottom},  // droite
+    };
+    const float c[4] = {red, green, blue, 1.f};
+    ctx1_->ClearView(v, c, bands, 4);
 }
 
 bool Compositor::blit(const DecodedFrame& f, ID3D11Texture2D* dstBgra, RECT dst) {
@@ -111,12 +141,7 @@ bool Compositor::blit(const DecodedFrame& f, ID3D11Texture2D* dstBgra, RECT dst)
         return false;
 
     // Rapport d'aspect conservé : bandes noires si nécessaire.
-    const LONG dw = dst.right - dst.left, dh = dst.bottom - dst.top;
-    LONG w = dw, h = LONG(int64_t(dw) * f.height / std::max(1, f.width));
-    if (h > dh) { h = dh; w = LONG(int64_t(dh) * f.width / std::max(1, f.height)); }
-    RECT r{dst.left + (dw - w) / 2, dst.top + (dh - h) / 2, 0, 0};
-    r.right = r.left + w;
-    r.bottom = r.top + h;
+    const RECT r = fitRect(f.width, f.height, dst);
     RECT src{0, 0, f.width, f.height};
 
     auto* vc = gpu_->vctx.Get();

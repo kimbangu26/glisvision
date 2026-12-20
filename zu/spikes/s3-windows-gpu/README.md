@@ -20,7 +20,7 @@ MfH264Decoder : MFT Microsoft en mode D3D11/DXVA ──► texture NV12 (GPU)
                        ▼
              MfH264Encoder : MFT matérielle asynchrone (NVENC / QSV / AMF)
                        ▼
-             TsMuxer (C++) ──► zu_s3_program.ts
+             TsMuxer (C++) ──► zu_s3_program_<date-heure>.ts
 ```
 
 **Zéro copie CPU des images (invariant I-7), par construction :**
@@ -73,6 +73,18 @@ ctest --test-dir build -C Release --output-on-failure     # tests portables
 ```
 CMake télécharge libsrt 1.5.4 depuis GitHub (sans chiffrement pour le spike).
 
+### 3.3 Sur le PC Windows sans Visual Studio (Zig, méthode testée le 21/12/2026)
+
+Environ 100 Mo d'outils au lieu de plusieurs gigaoctets. C'est le même compilateur que le paquet livré (clang 22, x86_64-windows-gnu, liaison statique).
+```powershell
+winget install zig.zig ; winget install Kitware.CMake ; winget install Ninja-build.Ninja   # puis rouvrir PowerShell
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release `
+      "-DCMAKE_TOOLCHAIN_FILE=tools/zig-windows/windows-zig.cmake" "-DCMAKE_POLICY_VERSION_MINIMUM=3.5"
+cmake --build build
+.\build\zu_s3_tests.exe $env:TEMP ; .\build\zu_s3.exe --list
+```
+`CMAKE_POLICY_VERSION_MINIMUM=3.5` est obligatoire avec CMake 4 : libsrt 1.5.4 déclare une version minimale de CMake inférieure à 3.5. Sous PowerShell, garde les guillemets, sinon `3.5` est coupé en deux arguments.
+
 ## 4. Utilisation
 
 ```powershell
@@ -83,13 +95,13 @@ CMake télécharge libsrt 1.5.4 depuis GitHub (sans chiffrement pour le spike).
 .\tools\make-test-media.ps1
 .\build\Release\zu_s3.exe --file media\main_1080p30.ts --file media\proxy_360p30.ts
 ```
-Dans la fenêtre MULTIVIEW : touches **1 à 9** pour envoyer une source à PROGRAM, **Échap** pour quitter.
-Le PROGRAM encodé est écrit dans `zu_s3_program.ts` ; contrôle avec `ffprobe zu_s3_program.ts`.
+Dans la fenêtre MULTIVIEW : touches **1 à 9** pour envoyer une source à PROGRAM (sur un clavier AZERTY, ce sont les touches `&`, `é`, `"`… sans Maj), **Échap** pour quitter. La source à l'antenne est **encadrée en rouge** dans la mosaïque.
+Le PROGRAM encodé est écrit dans `zu_s3_program_<AAAAMMJJ-HHMMSS>.ts` (ou le fichier donné par `--out`), pour qu'une session n'écrase jamais la précédente. L'encodage ne démarre qu'à la **première image reçue** : une régie SRT sans téléphone ne crée aucun fichier. Contrôle avec `ffprobe`.
 
-Statistiques chaque seconde (console + `zu_s3_stats.csv`) :
+Statistiques chaque seconde (console + `zu_s3_stats_<AAAAMMJJ-HHMMSS>.csv`, ou `--csv`). La console est vidée chaque seconde, donc un journal redirigé (`> log.txt`) se lit en direct :
 - par source : taille, i/s décodées, débit reçu, temps d'appel du décodeur, pertes TS, et RTT/pertes SRT ;
 - composition : temps GPU mesuré par requêtes d'horodatage ;
-- encodeur : i/s, latence soumission → sortie, images jetées.
+- encodeur : i/s, latence soumission → sortie, images jetées. Une image « jetée » est refusée parce que la file de l'encodeur est pleine (2 images) : elle n'est pas comptée dans « images entrées ».
 
 ## 5. Protocole de mesure (porte P0-3)
 

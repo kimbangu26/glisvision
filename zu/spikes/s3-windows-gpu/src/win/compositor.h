@@ -9,6 +9,8 @@
 #include "gpu.h"
 #include "mf_decoder.h"
 
+#include <d3d11_1.h>   // après gpu.h (ordre winsock2.h / windows.h)
+
 namespace zu {
 
 class Compositor {
@@ -22,6 +24,11 @@ public:
     void clear(ID3D11Texture2D* bgra, float r = 0.f, float g = 0.f, float b = 0.f);
     // Dessine une image décodée dans le rectangle dst d'une surface BGRA, en respectant le rapport d'aspect.
     bool blit(const DecodedFrame& f, ID3D11Texture2D* dstBgra, RECT dst);
+    // Rectangle réellement occupé par une image fw x fh dessinée dans dst (rapport d'aspect conservé, centrée).
+    static RECT fitRect(int fw, int fh, RECT dst);
+    // Cadre de couleur d'épaisseur t tracé à l'extérieur de r (ClearView D3D11.1, sans copie CPU).
+    // Sans contexte D3D11.1, ne fait rien.
+    void outline(ID3D11Texture2D* bgra, RECT r, int t, float red, float green, float blue);
     // Convertit PROGRAM (BGRA) en NV12 pour l'encodeur.
     bool toNv12(ID3D11Texture2D* srcBgra, ID3D11Texture2D* dstNv12);
 
@@ -44,7 +51,10 @@ private:
     Vp* processor(int inW, int inH, bool rgbInput);
     ID3D11VideoProcessorOutputView* outputView(Vp& vp, ID3D11Texture2D* tex);
 
+    ID3D11RenderTargetView* rtv(ID3D11Texture2D* bgra);
+
     GpuContext* gpu_ = nullptr;
+    ComPtr<ID3D11DeviceContext1> ctx1_;   // pour ClearView (cadre du PROGRAM dans MULTIVIEW)
     int w_ = 0, h_ = 0;
     ComPtr<ID3D11Texture2D> pgm_, mv_;
     std::map<std::tuple<int, int, bool>, Vp> vps_;

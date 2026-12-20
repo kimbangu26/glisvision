@@ -136,7 +136,32 @@ Les quatre sorties sont valides : 1920x1080, **1801 images**, 60,03 s, aucune er
 
 Fichiers : `capacite_full_{4,8,12,16}.csv`, `.log`, `.ts`.
 
+## 9. Corrections v2 (21/12/2026), compilées sur ce PC avec Zig
+
+Compilation : Zig 0.17.1 (clang 22.1.8), CMake 4.4.4, Ninja 1.13.2, chaîne `tools/zig-windows/` (voir README § 3.3). Aucun avertissement dans le code Zu ; seuls deux avertissements déjà présents dans libsrt (`epoll.cpp`, `epoll.h`). Tests portables : **TOUS LES TESTS PASSENT**.
+
+| Défaut (§ « Anomalies ») | Correction | Vérification |
+|---|---|---|
+| Sortie écrasée à chaque lancement | Les noms par défaut sont horodatés : `zu_s3_program_AAAAMMJJ-HHMMSS.ts` et `zu_s3_stats_…csv`. `--out` et `--csv`, qui existaient déjà, restent prioritaires (j'avais écrit à tort qu'il fallait ajouter `--out`) | Deux lancements successifs donnent deux fichiers distincts |
+| Régie sans source qui encode du noir | Le fichier PROGRAM n'est ouvert et l'encodage ne démarre qu'à la première image reçue ; les PTS partent de 0 et sont continus | `--srt 7401 --duration 6` : « Encodeur : aucune image reçue, aucun fichier PROGRAM écrit », aucun `.ts`. 2 fichiers × 25 s : `start_pts=0`, 742 images, 25,03 s |
+| Pas de repère PROGRAM dans MULTIVIEW | Cadre rouge de 6 px autour de l'image PROGRAM (`ClearView` D3D11.1, sans copie CPU) | `capture_v2_cadre_program1.jpg` et `capture_v2_cadre_program2.jpg` : le cadre suit la commutation 1 → 2 |
+| Console tamponnée quand elle est redirigée | `fflush(stdout)` après chaque bloc de statistiques et au démarrage | Journal lu pendant l'exécution, à t ≈ 7 s : les lignes t=2 s et t=3 s sont déjà présentes |
+| `enc_dropped` jugé incohérent | **Ce n'était pas un bug.** Une image jetée est refusée parce que la file de l'encodeur est pleine, et elle n'entre pas dans `framesIn`. Le message dit maintenant « jetées (file pleine) » et le README l'explique | — |
+
+**Coût du cadre rouge** : une première version, qui alternait les opérations 3D (`ClearView`) et le processeur vidéo, ajoutait environ 2 ms de composition (5,0 ms contre 3,0 ms). Toutes les opérations 3D (effacements et cadre) passent maintenant avant les blits du processeur vidéo. Mesures en alternant les deux versions (2 fichiers, 25 s) :
+
+| Essai | Composition moy / max | Latence encodeur | Encodeur |
+|---|---|---|---|
+| ancien b | 3,70 / 4,63 ms | 16,3 ms | 750 entrées, 1 jetée |
+| v2 b | 4,57 / 4,80 ms | 15,5 ms | 750 entrées, 1 jetée |
+| ancien c | 4,27 / 4,47 ms | 15,1 ms | 751 entrées, 0 jetée |
+| v2 c | 4,54 / 4,72 ms | 15,5 ms | 750 entrées, 1 jetée |
+
+Le surcoût restant est de **0,3 à 0,9 ms**. L'ancien exécutable a lui-même varié de 3,0 à 4,3 ms au fil des essais : le PC chauffe après une heure de mesures. Un essai isolé à 103 images jetées n'a pas été reproduit et vient de l'état du système, pas du code.
+
 ## Anomalies à examiner (sans gravité)
+
+> Les points 0, 0b, 0c, 2 et 3 sont traités au § 9.
 
 0. **Fichier de sortie fixe** : chaque lancement écrase `zu_s3_program.ts` et `zu_s3_stats.csv`, même une session SRT sans source. C'est ce qui a effacé le résultat de l'étape 2. Il faudrait horodater le nom ou ajouter une option `--out`.
 0b. **Pas de repère visuel du PROGRAM dans MULTIVIEW** : seule la barre de titre indique la source à l'antenne. Il n'y a ni bordure rouge ni vignette PROGRAM ou PREVIEW.
