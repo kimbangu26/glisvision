@@ -1,0 +1,314 @@
+GPU : Intel(R) UHD Graphics 620 [Intel]
+[fichier] media\main_1080p30.ts : 600 images H.264
+[main_1080p30.ts#2] décodeur matériel prêt : 1920x1080 (profil 100, niveau 40)
+[main_1080p30.ts#1] décodeur matériel prêt : 1920x1080 (profil 100, niveau 40)
+[main_1080p30.ts#4] décodeur matériel prêt : 1920x1080 (profil 100, niveau 40)
+[main_1080p30.ts#3] décodeur matériel prêt : 1920x1080 (profil 100, niveau 40)
+Encodeur : Intel® Quick Sync Video H.264 Encoder MFT, 8000 kb/s -> zu_s3_program.ts
+
+En route. Fenêtre : touches 1-9 = source vers PROGRAM, Échap = quitter.
+
+--- t=1 s | composition GPU 4.31 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 17.8 ms, jetées 0
+  1 main_1080p30.ts#1               1920x1080  47.0 i/s   0.00 Mb/s décodage 3.34 ms  pertes TS 0  
+  2 main_1080p30.ts#2               1920x1080  46.0 i/s   0.00 Mb/s décodage 6.71 ms  pertes TS 0  
+  3 main_1080p30.ts#3               1920x1080  46.0 i/s   0.00 Mb/s décodage 6.59 ms  pertes TS 0  
+  4 main_1080p30.ts#4               1920x1080  46.0 i/s   0.00 Mb/s décodage 6.51 ms  pertes TS 0  
+--- t=2 s | composition GPU 3.48 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 21.2 ms, jetées 0
+  1 main_1080p30.ts#1               1920x1080  29.1 i/s   0.00 Mb/s décodage 1.49 ms  pertes TS 0  
+  2 main_1080p30.ts#2               1920x1080  30.1 i/s   0.00 Mb/s décodage 5.17 ms  pertes TS 0  
+  3 main_1080p30.ts#3               1920x1080  30.1 i/s   0.00 Mb/s décodage 4.58 ms  pertes TS 0  
+  4 main_1080p30.ts#4               1920x1080  30.1 i/s   0.00 Mb/s décodage 4.53 ms  pertes TS 0  
+--- t=3 s | composition GPU 3.80 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 22.0 ms, jetées 0
+  1 main_1080p30.ts#1               1920x1080  31.0 i/s   0.00 Mb/s décodage 2.03 ms  pertes TS 0  
+  2 main_1080p30.ts#2               1920x1080  30.0 i/s   0.00 Mb/s décodage 5.05 ms  pertes TS 0  
+  3 main_1080p30.ts#3               1920x1080  30.0 i/s   0.00 Mb/s décodage 4.81 ms  pertes TS 0  
+  4 main_1080p30.ts#4               1920x1080  30.0 i/s   0.00 Mb/s décodage 4.31 ms  pertes TS 0  
+--- t=4 s | composition GPU 3.55 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 21.5 ms, jetées 0
+  1 main_1080p30.ts#1               1920x1080  29.0 i/s   0.00 Mb/s décodage 1.30 ms  pertes TS 0  
+  2 main_1080p30.ts#2               1920x1080  30.0 i/s   0.00 Mb/s décodage 4.49 ms  pertes TS 0  
+  3 main_1080p30.ts#3               1920x1080  30.0 i/s   0.00 Mb/s décodage 4.78 ms  pertes TS 0  
+  4 main_1080p30.ts#4               1920x1080  30.0 i/s   0.00 Mb/s décodage 4.46 ms  pertes TS 0  
+--- t=5 s | composition GPU 3.88 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 20.9 ms, jetées 0
+  1 main_1080p30.ts#1               1920x1080  30.0 i/s   0.00 Mb/s décodage 1.33 ms  pertes TS 0  
+  2 main_1080p30.ts#2               1920x1080  30.0 i/s   0.00 Mb/s décodage 5.03 ms  pertes TS 0  
+  3 main_1080p30.ts#3               1920x1080  29.9 i/s   0.00 Mb/s décodage 4.74 ms  pertes TS 0  
+  4 main_1080p30.ts#4               1920x1080  29.9 i/s   0.00 Mb/s décodage 5.18 ms  pertes TS 0  
+--- t=6 s | composition GPU 3.47 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 21.4 ms, jetées 0
+  1 main_1080p30.ts#1               1920x1080  30.9 i/s   0.00 Mb/s décodage 2.43 ms  pertes TS 0  
+  2 main_1080p30.ts#2               1920x1080  30.9 i/s   0.00 Mb/s décodage 5.22 ms  pertes TS 0  
+  3 main_1080p30.ts#3               1920x1080  30.9 i/s   0.00 Mb/s décodage 4.90 ms  pertes TS 0  
+  4 main_1080p30.ts#4               1920x1080  29.9 i/s   0.00 Mb/s décodage 4.64 ms  pertes TS 0  
+--- t=7 s | composition GPU 3.68 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 21.8 ms, jetées 0
+  1 main_1080p30.ts#1               1920x1080  30.1 i/s   0.00 Mb/s décodage 1.71 ms  pertes TS 0  
+  2 main_1080p30.ts#2               1920x1080  29.1 i/s   0.00 Mb/s décodage 4.98 ms  pertes TS 0  
+  3 main_1080p30.ts#3               1920x1080  29.1 i/s   0.00 Mb/s décodage 4.76 ms  pertes TS 0  
+  4 main_1080p30.ts#4               1920x1080  30.1 i/s   0.00 Mb/s décodage 5.08 ms  pertes TS 0  
+--- t=8 s | composition GPU 3.21 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 22.2 ms, jetées 0
+  1 main_1080p30.ts#1               1920x1080  29.9 i/s   0.00 Mb/s décodage 1.14 ms  pertes TS 0  
+  2 main_1080p30.ts#2               1920x1080  29.9 i/s   0.00 Mb/s décodage 4.08 ms  pertes TS 0  
+  3 main_1080p30.ts#3               1920x1080  30.9 i/s   0.00 Mb/s décodage 4.06 ms  pertes TS 0  
+  4 main_1080p30.ts#4               1920x1080  30.9 i/s   0.00 Mb/s décodage 4.05 ms  pertes TS 0  
+--- t=9 s | composition GPU 3.42 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 21.9 ms, jetées 0
+  1 main_1080p30.ts#1               1920x1080  30.0 i/s   0.00 Mb/s décodage 1.29 ms  pertes TS 0  
+  2 main_1080p30.ts#2               1920x1080  31.0 i/s   0.00 Mb/s décodage 4.80 ms  pertes TS 0  
+  3 main_1080p30.ts#3               1920x1080  29.0 i/s   0.00 Mb/s décodage 4.46 ms  pertes TS 0  
+  4 main_1080p30.ts#4               1920x1080  29.0 i/s   0.00 Mb/s décodage 4.63 ms  pertes TS 0  
+--- t=10 s | composition GPU 3.79 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 22.0 ms, jetées 0
+  1 main_1080p30.ts#1               1920x1080  29.1 i/s   0.00 Mb/s décodage 1.70 ms  pertes TS 0  
+  2 main_1080p30.ts#2               1920x1080  29.1 i/s   0.00 Mb/s décodage 4.93 ms  pertes TS 0  
+  3 main_1080p30.ts#3               1920x1080  30.1 i/s   0.00 Mb/s décodage 5.02 ms  pertes TS 0  
+  4 main_1080p30.ts#4               1920x1080  30.1 i/s   0.00 Mb/s décodage 4.98 ms  pertes TS 0  
+--- t=11 s | composition GPU 3.26 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 21.9 ms, jetées 0
+  1 main_1080p30.ts#1               1920x1080  30.8 i/s   0.00 Mb/s décodage 1.51 ms  pertes TS 0  
+  2 main_1080p30.ts#2               1920x1080  29.8 i/s   0.00 Mb/s décodage 4.18 ms  pertes TS 0  
+  3 main_1080p30.ts#3               1920x1080  29.8 i/s   0.00 Mb/s décodage 4.07 ms  pertes TS 0  
+  4 main_1080p30.ts#4               1920x1080  29.8 i/s   0.00 Mb/s décodage 4.16 ms  pertes TS 0  
+--- t=12 s | composition GPU 4.39 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 22.2 ms, jetées 0
+  1 main_1080p30.ts#1               1920x1080  30.1 i/s   0.00 Mb/s décodage 1.93 ms  pertes TS 0  
+  2 main_1080p30.ts#2               1920x1080  31.1 i/s   0.00 Mb/s décodage 5.43 ms  pertes TS 0  
+  3 main_1080p30.ts#3               1920x1080  30.0 i/s   0.00 Mb/s décodage 5.09 ms  pertes TS 0  
+  4 main_1080p30.ts#4               1920x1080  30.0 i/s   0.00 Mb/s décodage 5.46 ms  pertes TS 0  
+--- t=13 s | composition GPU 4.00 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 21.3 ms, jetées 0
+  1 main_1080p30.ts#1               1920x1080  30.0 i/s   0.00 Mb/s décodage 1.29 ms  pertes TS 0  
+  2 main_1080p30.ts#2               1920x1080  29.0 i/s   0.00 Mb/s décodage 5.17 ms  pertes TS 0  
+  3 main_1080p30.ts#3               1920x1080  30.1 i/s   0.00 Mb/s décodage 4.59 ms  pertes TS 0  
+  4 main_1080p30.ts#4               1920x1080  30.1 i/s   0.00 Mb/s décodage 5.15 ms  pertes TS 0  
+--- t=14 s | composition GPU 3.97 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 21.6 ms, jetées 0
+  1 main_1080p30.ts#1               1920x1080  30.0 i/s   0.00 Mb/s décodage 1.22 ms  pertes TS 0  
+  2 main_1080p30.ts#2               1920x1080  31.0 i/s   0.00 Mb/s décodage 4.91 ms  pertes TS 0  
+  3 main_1080p30.ts#3               1920x1080  30.0 i/s   0.00 Mb/s décodage 4.48 ms  pertes TS 0  
+  4 main_1080p30.ts#4               1920x1080  30.0 i/s   0.00 Mb/s décodage 5.01 ms  pertes TS 0  
+--- t=15 s | composition GPU 4.50 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 21.4 ms, jetées 0
+  1 main_1080p30.ts#1               1920x1080  30.0 i/s   0.00 Mb/s décodage 1.32 ms  pertes TS 0  
+  2 main_1080p30.ts#2               1920x1080  30.0 i/s   0.00 Mb/s décodage 4.94 ms  pertes TS 0  
+  3 main_1080p30.ts#3               1920x1080  31.0 i/s   0.00 Mb/s décodage 5.22 ms  pertes TS 0  
+  4 main_1080p30.ts#4               1920x1080  31.0 i/s   0.00 Mb/s décodage 5.16 ms  pertes TS 0  
+--- t=16 s | composition GPU 4.13 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 21.2 ms, jetées 0
+  1 main_1080p30.ts#1               1920x1080  29.9 i/s   0.00 Mb/s décodage 2.39 ms  pertes TS 0  
+  2 main_1080p30.ts#2               1920x1080  29.9 i/s   0.00 Mb/s décodage 4.76 ms  pertes TS 0  
+  3 main_1080p30.ts#3               1920x1080  29.9 i/s   0.00 Mb/s décodage 4.77 ms  pertes TS 0  
+  4 main_1080p30.ts#4               1920x1080  29.9 i/s   0.00 Mb/s décodage 4.68 ms  pertes TS 0  
+--- t=17 s | composition GPU 4.04 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 21.2 ms, jetées 0
+  1 main_1080p30.ts#1               1920x1080  30.2 i/s   0.00 Mb/s décodage 0.98 ms  pertes TS 0  
+  2 main_1080p30.ts#2               1920x1080  29.2 i/s   0.00 Mb/s décodage 4.15 ms  pertes TS 0  
+  3 main_1080p30.ts#3               1920x1080  29.2 i/s   0.00 Mb/s décodage 4.58 ms  pertes TS 0  
+  4 main_1080p30.ts#4               1920x1080  29.2 i/s   0.00 Mb/s décodage 4.26 ms  pertes TS 0  
+--- t=18 s | composition GPU 3.32 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 21.1 ms, jetées 0
+  1 main_1080p30.ts#1               1920x1080  30.0 i/s   0.00 Mb/s décodage 1.16 ms  pertes TS 0  
+  2 main_1080p30.ts#2               1920x1080  30.0 i/s   0.00 Mb/s décodage 4.06 ms  pertes TS 0  
+  3 main_1080p30.ts#3               1920x1080  30.0 i/s   0.00 Mb/s décodage 3.53 ms  pertes TS 0  
+  4 main_1080p30.ts#4               1920x1080  30.0 i/s   0.00 Mb/s décodage 4.06 ms  pertes TS 0  
+--- t=19 s | composition GPU 3.85 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 22.8 ms, jetées 0
+  1 main_1080p30.ts#1               1920x1080  30.0 i/s   0.00 Mb/s décodage 2.30 ms  pertes TS 0  
+  2 main_1080p30.ts#2               1920x1080  30.0 i/s   0.00 Mb/s décodage 4.47 ms  pertes TS 0  
+  3 main_1080p30.ts#3               1920x1080  30.0 i/s   0.00 Mb/s décodage 3.87 ms  pertes TS 0  
+  4 main_1080p30.ts#4               1920x1080  30.0 i/s   0.00 Mb/s décodage 4.54 ms  pertes TS 0  
+--- t=20 s | composition GPU 4.00 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 22.2 ms, jetées 0
+  1 main_1080p30.ts#1               1920x1080  28.9 i/s   0.00 Mb/s décodage 1.71 ms  pertes TS 0  
+  2 main_1080p30.ts#2               1920x1080  29.9 i/s   0.00 Mb/s décodage 5.24 ms  pertes TS 0  
+  3 main_1080p30.ts#3               1920x1080  30.9 i/s   0.00 Mb/s décodage 5.18 ms  pertes TS 0  
+  4 main_1080p30.ts#4               1920x1080  29.9 i/s   0.00 Mb/s décodage 5.36 ms  pertes TS 0  
+--- t=21 s | composition GPU 4.39 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 21.1 ms, jetées 0
+  1 main_1080p30.ts#1               1920x1080  30.9 i/s   0.00 Mb/s décodage 2.41 ms  pertes TS 0  
+  2 main_1080p30.ts#2               1920x1080  30.9 i/s   0.00 Mb/s décodage 4.98 ms  pertes TS 0  
+  3 main_1080p30.ts#3               1920x1080  29.9 i/s   0.00 Mb/s décodage 5.38 ms  pertes TS 0  
+  4 main_1080p30.ts#4               1920x1080  30.9 i/s   0.00 Mb/s décodage 4.90 ms  pertes TS 0  
+--- t=22 s | composition GPU 4.83 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 21.0 ms, jetées 0
+  1 main_1080p30.ts#1               1920x1080  30.1 i/s   0.00 Mb/s décodage 1.70 ms  pertes TS 0  
+  2 main_1080p30.ts#2               1920x1080  29.1 i/s   0.00 Mb/s décodage 5.92 ms  pertes TS 0  
+  3 main_1080p30.ts#3               1920x1080  29.1 i/s   0.00 Mb/s décodage 5.37 ms  pertes TS 0  
+  4 main_1080p30.ts#4               1920x1080  29.1 i/s   0.00 Mb/s décodage 5.34 ms  pertes TS 0  
+--- t=23 s | composition GPU 4.19 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 21.2 ms, jetées 0
+  1 main_1080p30.ts#1               1920x1080  30.0 i/s   0.00 Mb/s décodage 2.02 ms  pertes TS 0  
+  2 main_1080p30.ts#2               1920x1080  31.0 i/s   0.00 Mb/s décodage 5.04 ms  pertes TS 0  
+  3 main_1080p30.ts#3               1920x1080  31.0 i/s   0.00 Mb/s décodage 4.81 ms  pertes TS 0  
+  4 main_1080p30.ts#4               1920x1080  30.0 i/s   0.00 Mb/s décodage 5.54 ms  pertes TS 0  
+--- t=24 s | composition GPU 3.75 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 20.6 ms, jetées 0
+  1 main_1080p30.ts#1               1920x1080  29.7 i/s   0.00 Mb/s décodage 1.66 ms  pertes TS 0  
+  2 main_1080p30.ts#2               1920x1080  29.7 i/s   0.00 Mb/s décodage 4.64 ms  pertes TS 0  
+  3 main_1080p30.ts#3               1920x1080  29.7 i/s   0.00 Mb/s décodage 4.18 ms  pertes TS 0  
+  4 main_1080p30.ts#4               1920x1080  30.6 i/s   0.00 Mb/s décodage 5.14 ms  pertes TS 0  
+--- t=25 s | composition GPU 4.72 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 21.1 ms, jetées 0
+  1 main_1080p30.ts#1               1920x1080  30.4 i/s   0.00 Mb/s décodage 2.63 ms  pertes TS 0  
+  2 main_1080p30.ts#2               1920x1080  29.3 i/s   0.00 Mb/s décodage 5.74 ms  pertes TS 0  
+  3 main_1080p30.ts#3               1920x1080  30.4 i/s   0.00 Mb/s décodage 5.52 ms  pertes TS 0  
+  4 main_1080p30.ts#4               1920x1080  30.4 i/s   0.00 Mb/s décodage 6.06 ms  pertes TS 0  
+--- t=26 s | composition GPU 4.90 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 20.6 ms, jetées 0
+  1 main_1080p30.ts#1               1920x1080  30.0 i/s   0.00 Mb/s décodage 1.79 ms  pertes TS 0  
+  2 main_1080p30.ts#2               1920x1080  30.0 i/s   0.00 Mb/s décodage 6.76 ms  pertes TS 0  
+  3 main_1080p30.ts#3               1920x1080  29.0 i/s   0.00 Mb/s décodage 6.87 ms  pertes TS 0  
+  4 main_1080p30.ts#4               1920x1080  29.0 i/s   0.00 Mb/s décodage 7.11 ms  pertes TS 0  
+--- t=27 s | composition GPU 4.51 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 20.5 ms, jetées 0
+  1 main_1080p30.ts#1               1920x1080  30.0 i/s   0.00 Mb/s décodage 2.23 ms  pertes TS 0  
+  2 main_1080p30.ts#2               1920x1080  30.0 i/s   0.00 Mb/s décodage 5.49 ms  pertes TS 0  
+  3 main_1080p30.ts#3               1920x1080  30.0 i/s   0.00 Mb/s décodage 5.41 ms  pertes TS 0  
+  4 main_1080p30.ts#4               1920x1080  30.0 i/s   0.00 Mb/s décodage 5.98 ms  pertes TS 0  
+--- t=28 s | composition GPU 4.62 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 20.7 ms, jetées 0
+  1 main_1080p30.ts#1               1920x1080  28.9 i/s   0.00 Mb/s décodage 1.68 ms  pertes TS 0  
+  2 main_1080p30.ts#2               1920x1080  29.9 i/s   0.00 Mb/s décodage 6.52 ms  pertes TS 0  
+  3 main_1080p30.ts#3               1920x1080  29.9 i/s   0.00 Mb/s décodage 5.90 ms  pertes TS 0  
+  4 main_1080p30.ts#4               1920x1080  29.9 i/s   0.00 Mb/s décodage 6.03 ms  pertes TS 0  
+--- t=29 s | composition GPU 4.41 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 21.1 ms, jetées 0
+  1 main_1080p30.ts#1               1920x1080  30.1 i/s   0.00 Mb/s décodage 2.06 ms  pertes TS 0  
+  2 main_1080p30.ts#2               1920x1080  30.1 i/s   0.00 Mb/s décodage 5.48 ms  pertes TS 0  
+  3 main_1080p30.ts#3               1920x1080  30.1 i/s   0.00 Mb/s décodage 5.70 ms  pertes TS 0  
+  4 main_1080p30.ts#4               1920x1080  30.1 i/s   0.00 Mb/s décodage 5.81 ms  pertes TS 0  
+--- t=30 s | composition GPU 4.74 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 20.4 ms, jetées 0
+  1 main_1080p30.ts#1               1920x1080  31.0 i/s   0.00 Mb/s décodage 1.71 ms  pertes TS 0  
+  2 main_1080p30.ts#2               1920x1080  30.0 i/s   0.00 Mb/s décodage 5.63 ms  pertes TS 0  
+  3 main_1080p30.ts#3               1920x1080  30.0 i/s   0.00 Mb/s décodage 5.57 ms  pertes TS 0  
+  4 main_1080p30.ts#4               1920x1080  30.0 i/s   0.00 Mb/s décodage 5.57 ms  pertes TS 0  
+--- t=31 s | composition GPU 4.62 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 20.8 ms, jetées 0
+  1 main_1080p30.ts#1               1920x1080  29.9 i/s   0.00 Mb/s décodage 1.64 ms  pertes TS 0  
+  2 main_1080p30.ts#2               1920x1080  29.9 i/s   0.00 Mb/s décodage 5.03 ms  pertes TS 0  
+  3 main_1080p30.ts#3               1920x1080  30.9 i/s   0.00 Mb/s décodage 5.40 ms  pertes TS 0  
+  4 main_1080p30.ts#4               1920x1080  30.9 i/s   0.00 Mb/s décodage 4.71 ms  pertes TS 0  
+--- t=32 s | composition GPU 5.04 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 20.2 ms, jetées 0
+  1 main_1080p30.ts#1               1920x1080  29.8 i/s   0.00 Mb/s décodage 1.35 ms  pertes TS 0  
+  2 main_1080p30.ts#2               1920x1080  30.7 i/s   0.00 Mb/s décodage 5.49 ms  pertes TS 0  
+  3 main_1080p30.ts#3               1920x1080  29.8 i/s   0.00 Mb/s décodage 5.10 ms  pertes TS 0  
+  4 main_1080p30.ts#4               1920x1080  29.8 i/s   0.00 Mb/s décodage 6.12 ms  pertes TS 0  
+--- t=33 s | composition GPU 4.45 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 20.5 ms, jetées 0
+  1 main_1080p30.ts#1               1920x1080  30.3 i/s   0.00 Mb/s décodage 2.58 ms  pertes TS 0  
+  2 main_1080p30.ts#2               1920x1080  29.3 i/s   0.00 Mb/s décodage 5.31 ms  pertes TS 0  
+  3 main_1080p30.ts#3               1920x1080  29.3 i/s   0.00 Mb/s décodage 5.26 ms  pertes TS 0  
+  4 main_1080p30.ts#4               1920x1080  29.3 i/s   0.00 Mb/s décodage 5.04 ms  pertes TS 0  
+--- t=34 s | composition GPU 4.71 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 20.6 ms, jetées 0
+  1 main_1080p30.ts#1               1920x1080  29.0 i/s   0.00 Mb/s décodage 2.48 ms  pertes TS 0  
+  2 main_1080p30.ts#2               1920x1080  30.0 i/s   0.00 Mb/s décodage 5.56 ms  pertes TS 0  
+  3 main_1080p30.ts#3               1920x1080  30.0 i/s   0.00 Mb/s décodage 4.71 ms  pertes TS 0  
+  4 main_1080p30.ts#4               1920x1080  30.0 i/s   0.00 Mb/s décodage 5.17 ms  pertes TS 0  
+--- t=35 s | composition GPU 4.42 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 21.2 ms, jetées 0
+  1 main_1080p30.ts#1               1920x1080  31.0 i/s   0.00 Mb/s décodage 1.30 ms  pertes TS 0  
+  2 main_1080p30.ts#2               1920x1080  30.0 i/s   0.00 Mb/s décodage 5.15 ms  pertes TS 0  
+  3 main_1080p30.ts#3               1920x1080  30.0 i/s   0.00 Mb/s décodage 4.82 ms  pertes TS 0  
+  4 main_1080p30.ts#4               1920x1080  30.0 i/s   0.00 Mb/s décodage 5.53 ms  pertes TS 0  
+--- t=36 s | composition GPU 4.46 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 20.9 ms, jetées 0
+  1 main_1080p30.ts#1               1920x1080  29.0 i/s   0.00 Mb/s décodage 1.59 ms  pertes TS 0  
+  2 main_1080p30.ts#2               1920x1080  30.0 i/s   0.00 Mb/s décodage 5.87 ms  pertes TS 0  
+  3 main_1080p30.ts#3               1920x1080  30.0 i/s   0.00 Mb/s décodage 5.35 ms  pertes TS 0  
+  4 main_1080p30.ts#4               1920x1080  30.0 i/s   0.00 Mb/s décodage 5.31 ms  pertes TS 0  
+--- t=37 s | composition GPU 4.37 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 21.0 ms, jetées 0
+  1 main_1080p30.ts#1               1920x1080  31.0 i/s   0.00 Mb/s décodage 1.60 ms  pertes TS 0  
+  2 main_1080p30.ts#2               1920x1080  30.0 i/s   0.00 Mb/s décodage 5.17 ms  pertes TS 0  
+  3 main_1080p30.ts#3               1920x1080  31.0 i/s   0.00 Mb/s décodage 4.75 ms  pertes TS 0  
+  4 main_1080p30.ts#4               1920x1080  30.0 i/s   0.00 Mb/s décodage 5.98 ms  pertes TS 0  
+--- t=38 s | composition GPU 4.03 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 20.7 ms, jetées 0
+  1 main_1080p30.ts#1               1920x1080  30.0 i/s   0.00 Mb/s décodage 1.15 ms  pertes TS 0  
+  2 main_1080p30.ts#2               1920x1080  30.0 i/s   0.00 Mb/s décodage 5.11 ms  pertes TS 0  
+  3 main_1080p30.ts#3               1920x1080  30.0 i/s   0.00 Mb/s décodage 4.86 ms  pertes TS 0  
+  4 main_1080p30.ts#4               1920x1080  31.0 i/s   0.00 Mb/s décodage 4.77 ms  pertes TS 0  
+--- t=39 s | composition GPU 3.49 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 21.1 ms, jetées 0
+  1 main_1080p30.ts#1               1920x1080  30.0 i/s   0.00 Mb/s décodage 1.23 ms  pertes TS 0  
+  2 main_1080p30.ts#2               1920x1080  31.0 i/s   0.00 Mb/s décodage 4.25 ms  pertes TS 0  
+  3 main_1080p30.ts#3               1920x1080  29.0 i/s   0.00 Mb/s décodage 4.30 ms  pertes TS 0  
+  4 main_1080p30.ts#4               1920x1080  30.0 i/s   0.00 Mb/s décodage 4.19 ms  pertes TS 0  
+--- t=40 s | composition GPU 4.55 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 20.9 ms, jetées 0
+  1 main_1080p30.ts#1               1920x1080  29.7 i/s   0.00 Mb/s décodage 1.51 ms  pertes TS 0  
+  2 main_1080p30.ts#2               1920x1080  29.7 i/s   0.00 Mb/s décodage 5.49 ms  pertes TS 0  
+  3 main_1080p30.ts#3               1920x1080  30.7 i/s   0.00 Mb/s décodage 5.16 ms  pertes TS 0  
+  4 main_1080p30.ts#4               1920x1080  29.7 i/s   0.00 Mb/s décodage 5.17 ms  pertes TS 0  
+--- t=41 s | composition GPU 4.42 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 20.8 ms, jetées 0
+  1 main_1080p30.ts#1               1920x1080  30.3 i/s   0.00 Mb/s décodage 1.82 ms  pertes TS 0  
+  2 main_1080p30.ts#2               1920x1080  29.3 i/s   0.00 Mb/s décodage 5.92 ms  pertes TS 0  
+  3 main_1080p30.ts#3               1920x1080  29.3 i/s   0.00 Mb/s décodage 5.57 ms  pertes TS 0  
+  4 main_1080p30.ts#4               1920x1080  29.3 i/s   0.00 Mb/s décodage 5.16 ms  pertes TS 0  
+--- t=42 s | composition GPU 3.75 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 21.3 ms, jetées 0
+  1 main_1080p30.ts#1               1920x1080  29.0 i/s   0.00 Mb/s décodage 1.41 ms  pertes TS 0  
+  2 main_1080p30.ts#2               1920x1080  30.0 i/s   0.00 Mb/s décodage 4.50 ms  pertes TS 0  
+  3 main_1080p30.ts#3               1920x1080  30.0 i/s   0.00 Mb/s décodage 4.70 ms  pertes TS 0  
+  4 main_1080p30.ts#4               1920x1080  30.0 i/s   0.00 Mb/s décodage 4.63 ms  pertes TS 0  
+--- t=43 s | composition GPU 3.66 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 21.3 ms, jetées 0
+  1 main_1080p30.ts#1               1920x1080  31.0 i/s   0.00 Mb/s décodage 1.00 ms  pertes TS 0  
+  2 main_1080p30.ts#2               1920x1080  30.0 i/s   0.00 Mb/s décodage 3.61 ms  pertes TS 0  
+  3 main_1080p30.ts#3               1920x1080  30.0 i/s   0.00 Mb/s décodage 3.95 ms  pertes TS 0  
+  4 main_1080p30.ts#4               1920x1080  30.0 i/s   0.00 Mb/s décodage 3.93 ms  pertes TS 0  
+--- t=44 s | composition GPU 3.79 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 21.6 ms, jetées 0
+  1 main_1080p30.ts#1               1920x1080  30.0 i/s   0.00 Mb/s décodage 0.94 ms  pertes TS 0  
+  2 main_1080p30.ts#2               1920x1080  30.0 i/s   0.00 Mb/s décodage 3.94 ms  pertes TS 0  
+  3 main_1080p30.ts#3               1920x1080  31.0 i/s   0.00 Mb/s décodage 4.18 ms  pertes TS 0  
+  4 main_1080p30.ts#4               1920x1080  30.0 i/s   0.00 Mb/s décodage 4.49 ms  pertes TS 0  
+--- t=45 s | composition GPU 3.52 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 21.1 ms, jetées 0
+  1 main_1080p30.ts#1               1920x1080  30.0 i/s   0.00 Mb/s décodage 0.95 ms  pertes TS 0  
+  2 main_1080p30.ts#2               1920x1080  30.0 i/s   0.00 Mb/s décodage 3.98 ms  pertes TS 0  
+  3 main_1080p30.ts#3               1920x1080  30.0 i/s   0.00 Mb/s décodage 4.11 ms  pertes TS 0  
+  4 main_1080p30.ts#4               1920x1080  30.0 i/s   0.00 Mb/s décodage 4.02 ms  pertes TS 0  
+--- t=46 s | composition GPU 3.26 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 21.6 ms, jetées 0
+  1 main_1080p30.ts#1               1920x1080  30.0 i/s   0.00 Mb/s décodage 1.31 ms  pertes TS 0  
+  2 main_1080p30.ts#2               1920x1080  30.0 i/s   0.00 Mb/s décodage 4.10 ms  pertes TS 0  
+  3 main_1080p30.ts#3               1920x1080  30.0 i/s   0.00 Mb/s décodage 3.69 ms  pertes TS 0  
+  4 main_1080p30.ts#4               1920x1080  30.0 i/s   0.00 Mb/s décodage 4.10 ms  pertes TS 0  
+--- t=47 s | composition GPU 4.11 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 21.3 ms, jetées 0
+  1 main_1080p30.ts#1               1920x1080  30.0 i/s   0.00 Mb/s décodage 1.82 ms  pertes TS 0  
+  2 main_1080p30.ts#2               1920x1080  30.0 i/s   0.00 Mb/s décodage 5.45 ms  pertes TS 0  
+  3 main_1080p30.ts#3               1920x1080  29.0 i/s   0.00 Mb/s décodage 5.32 ms  pertes TS 0  
+  4 main_1080p30.ts#4               1920x1080  30.0 i/s   0.00 Mb/s décodage 5.24 ms  pertes TS 0  
+--- t=48 s | composition GPU 3.60 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 21.2 ms, jetées 0
+  1 main_1080p30.ts#1               1920x1080  30.0 i/s   0.00 Mb/s décodage 1.20 ms  pertes TS 0  
+  2 main_1080p30.ts#2               1920x1080  30.8 i/s   0.00 Mb/s décodage 4.13 ms  pertes TS 0  
+  3 main_1080p30.ts#3               1920x1080  30.8 i/s   0.00 Mb/s décodage 3.94 ms  pertes TS 0  
+  4 main_1080p30.ts#4               1920x1080  30.8 i/s   0.00 Mb/s décodage 4.20 ms  pertes TS 0  
+--- t=49 s | composition GPU 3.43 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 21.3 ms, jetées 0
+  1 main_1080p30.ts#1               1920x1080  30.0 i/s   0.00 Mb/s décodage 1.39 ms  pertes TS 0  
+  2 main_1080p30.ts#2               1920x1080  29.1 i/s   0.00 Mb/s décodage 4.35 ms  pertes TS 0  
+  3 main_1080p30.ts#3               1920x1080  29.1 i/s   0.00 Mb/s décodage 4.25 ms  pertes TS 0  
+  4 main_1080p30.ts#4               1920x1080  30.1 i/s   0.00 Mb/s décodage 4.57 ms  pertes TS 0  
+--- t=50 s | composition GPU 4.09 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 21.0 ms, jetées 0
+  1 main_1080p30.ts#1               1920x1080  30.0 i/s   0.00 Mb/s décodage 1.33 ms  pertes TS 0  
+  2 main_1080p30.ts#2               1920x1080  30.0 i/s   0.00 Mb/s décodage 4.29 ms  pertes TS 0  
+  3 main_1080p30.ts#3               1920x1080  30.0 i/s   0.00 Mb/s décodage 4.05 ms  pertes TS 0  
+  4 main_1080p30.ts#4               1920x1080  29.0 i/s   0.00 Mb/s décodage 4.96 ms  pertes TS 0  
+--- t=51 s | composition GPU 3.18 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 20.9 ms, jetées 0
+  1 main_1080p30.ts#1               1920x1080  30.0 i/s   0.00 Mb/s décodage 0.76 ms  pertes TS 0  
+  2 main_1080p30.ts#2               1920x1080  31.0 i/s   0.00 Mb/s décodage 3.44 ms  pertes TS 0  
+  3 main_1080p30.ts#3               1920x1080  31.0 i/s   0.00 Mb/s décodage 3.95 ms  pertes TS 0  
+  4 main_1080p30.ts#4               1920x1080  31.0 i/s   0.00 Mb/s décodage 3.46 ms  pertes TS 0  
+--- t=52 s | composition GPU 4.01 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 20.6 ms, jetées 0
+  1 main_1080p30.ts#1               1920x1080  30.0 i/s   0.00 Mb/s décodage 1.26 ms  pertes TS 0  
+  2 main_1080p30.ts#2               1920x1080  29.0 i/s   0.00 Mb/s décodage 5.08 ms  pertes TS 0  
+  3 main_1080p30.ts#3               1920x1080  29.0 i/s   0.00 Mb/s décodage 4.75 ms  pertes TS 0  
+  4 main_1080p30.ts#4               1920x1080  29.0 i/s   0.00 Mb/s décodage 5.27 ms  pertes TS 0  
+--- t=53 s | composition GPU 4.39 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 20.8 ms, jetées 0
+  1 main_1080p30.ts#1               1920x1080  30.0 i/s   0.00 Mb/s décodage 1.52 ms  pertes TS 0  
+  2 main_1080p30.ts#2               1920x1080  31.0 i/s   0.00 Mb/s décodage 5.06 ms  pertes TS 0  
+  3 main_1080p30.ts#3               1920x1080  30.0 i/s   0.00 Mb/s décodage 4.96 ms  pertes TS 0  
+  4 main_1080p30.ts#4               1920x1080  31.0 i/s   0.00 Mb/s décodage 5.40 ms  pertes TS 0  
+--- t=54 s | composition GPU 4.23 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 20.6 ms, jetées 0
+  1 main_1080p30.ts#1               1920x1080  30.0 i/s   0.00 Mb/s décodage 1.47 ms  pertes TS 0  
+  2 main_1080p30.ts#2               1920x1080  29.0 i/s   0.00 Mb/s décodage 5.42 ms  pertes TS 0  
+  3 main_1080p30.ts#3               1920x1080  30.0 i/s   0.00 Mb/s décodage 5.04 ms  pertes TS 0  
+  4 main_1080p30.ts#4               1920x1080  29.0 i/s   0.00 Mb/s décodage 5.95 ms  pertes TS 0  
+--- t=55 s | composition GPU 4.57 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 20.9 ms, jetées 0
+  1 main_1080p30.ts#1               1920x1080  29.1 i/s   0.00 Mb/s décodage 1.92 ms  pertes TS 0  
+  2 main_1080p30.ts#2               1920x1080  30.1 i/s   0.00 Mb/s décodage 5.92 ms  pertes TS 0  
+  3 main_1080p30.ts#3               1920x1080  30.1 i/s   0.00 Mb/s décodage 6.33 ms  pertes TS 0  
+  4 main_1080p30.ts#4               1920x1080  30.1 i/s   0.00 Mb/s décodage 6.50 ms  pertes TS 0  
+--- t=56 s | composition GPU 4.19 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 20.9 ms, jetées 0
+  1 main_1080p30.ts#1               1920x1080  31.0 i/s   0.00 Mb/s décodage 1.99 ms  pertes TS 0  
+  2 main_1080p30.ts#2               1920x1080  30.8 i/s   0.00 Mb/s décodage 4.55 ms  pertes TS 0  
+  3 main_1080p30.ts#3               1920x1080  30.8 i/s   0.00 Mb/s décodage 4.72 ms  pertes TS 0  
+  4 main_1080p30.ts#4               1920x1080  30.8 i/s   0.00 Mb/s décodage 5.12 ms  pertes TS 0  
+--- t=57 s | composition GPU 4.89 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 20.6 ms, jetées 0
+  1 main_1080p30.ts#1               1920x1080  29.9 i/s   0.00 Mb/s décodage 1.27 ms  pertes TS 0  
+  2 main_1080p30.ts#2               1920x1080  29.1 i/s   0.00 Mb/s décodage 6.53 ms  pertes TS 0  
+  3 main_1080p30.ts#3               1920x1080  29.1 i/s   0.00 Mb/s décodage 5.72 ms  pertes TS 0  
+  4 main_1080p30.ts#4               1920x1080  29.1 i/s   0.00 Mb/s décodage 5.50 ms  pertes TS 0  
+--- t=58 s | composition GPU 4.91 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 20.6 ms, jetées 0
+  1 main_1080p30.ts#1               1920x1080  30.0 i/s   0.00 Mb/s décodage 1.95 ms  pertes TS 0  
+  2 main_1080p30.ts#2               1920x1080  30.0 i/s   0.00 Mb/s décodage 5.83 ms  pertes TS 0  
+  3 main_1080p30.ts#3               1920x1080  30.0 i/s   0.00 Mb/s décodage 5.66 ms  pertes TS 0  
+  4 main_1080p30.ts#4               1920x1080  30.0 i/s   0.00 Mb/s décodage 6.04 ms  pertes TS 0  
+--- t=59 s | composition GPU 4.21 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 20.7 ms, jetées 0
+  1 main_1080p30.ts#1               1920x1080  30.0 i/s   0.00 Mb/s décodage 1.16 ms  pertes TS 0  
+  2 main_1080p30.ts#2               1920x1080  30.0 i/s   0.00 Mb/s décodage 5.05 ms  pertes TS 0  
+  3 main_1080p30.ts#3               1920x1080  30.0 i/s   0.00 Mb/s décodage 4.47 ms  pertes TS 0  
+  4 main_1080p30.ts#4               1920x1080  30.0 i/s   0.00 Mb/s décodage 4.95 ms  pertes TS 0  
+--- t=60 s | composition GPU 4.25 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 20.7 ms, jetées 0
+  1 main_1080p30.ts#1               1920x1080  29.0 i/s   0.00 Mb/s décodage 2.46 ms  pertes TS 0  
+  2 main_1080p30.ts#2               1920x1080  30.0 i/s   0.00 Mb/s décodage 5.35 ms  pertes TS 0  
+  3 main_1080p30.ts#3               1920x1080  30.0 i/s   0.00 Mb/s décodage 5.03 ms  pertes TS 0  
+  4 main_1080p30.ts#4               1920x1080  30.0 i/s   0.00 Mb/s décodage 5.38 ms  pertes TS 0  
+
+Arrêt...
+Encodeur : 1801 images entrées, 1801 sorties, 0 jetées, 60.7 Mo écrits dans zu_s3_program.ts
+Statistiques : capacite_full_4.csv

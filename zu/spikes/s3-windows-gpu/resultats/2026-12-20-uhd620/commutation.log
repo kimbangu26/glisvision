@@ -1,0 +1,103 @@
+GPU : Intel(R) UHD Graphics 620 [Intel]
+[fichier] media\main_1080p30.ts : 600 images H.264
+[fichier] media\proxy_360p30.ts : 600 images H.264
+[main_1080p30.ts] décodeur matériel prêt : 1920x1080 (profil 100, niveau 40)
+[proxy_360p30.ts] décodeur matériel prêt : 640x360 (profil 100, niveau 30)
+Encodeur : Intel® Quick Sync Video H.264 Encoder MFT, 8000 kb/s -> zu_s3_program.ts
+
+En route. Fenêtre : touches 1-9 = source vers PROGRAM, Échap = quitter.
+
+--- t=1 s | composition GPU 3.49 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 12.3 ms, jetées 0
+  1 main_1080p30.ts                 1920x1080  45.0 i/s   0.00 Mb/s décodage 1.37 ms  pertes TS 0  
+  2 proxy_360p30.ts                  640x360   44.0 i/s   0.00 Mb/s décodage 1.79 ms  pertes TS 0  
+--- t=2 s | composition GPU 1.77 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 15.2 ms, jetées 0
+  1 main_1080p30.ts                 1920x1080  30.0 i/s   0.00 Mb/s décodage 0.53 ms  pertes TS 0  
+  2 proxy_360p30.ts                  640x360   30.0 i/s   0.00 Mb/s décodage 0.68 ms  pertes TS 0  
+--- t=3 s | composition GPU 2.05 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 15.9 ms, jetées 0
+  1 main_1080p30.ts                 1920x1080  29.9 i/s   0.00 Mb/s décodage 0.69 ms  pertes TS 0  
+  2 proxy_360p30.ts                  640x360   29.9 i/s   0.00 Mb/s décodage 0.85 ms  pertes TS 0  
+--- t=4 s | composition GPU 5.45 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 17.9 ms, jetées 0
+  1 main_1080p30.ts                 1920x1080  29.8 i/s   0.00 Mb/s décodage 1.87 ms  pertes TS 0  
+  2 proxy_360p30.ts                  640x360   29.8 i/s   0.00 Mb/s décodage 2.01 ms  pertes TS 0  
+--- t=5 s | composition GPU 1.87 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 17.6 ms, jetées 0
+  1 main_1080p30.ts                 1920x1080  30.3 i/s   0.00 Mb/s décodage 0.59 ms  pertes TS 0  
+  2 proxy_360p30.ts                  640x360   30.3 i/s   0.00 Mb/s décodage 1.02 ms  pertes TS 0  
+--- t=6 s | composition GPU 1.37 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 17.3 ms, jetées 0
+  1 main_1080p30.ts                 1920x1080  30.0 i/s   0.00 Mb/s décodage 0.40 ms  pertes TS 0  
+  2 proxy_360p30.ts                  640x360   30.0 i/s   0.00 Mb/s décodage 0.63 ms  pertes TS 0  
+--- t=7 s | composition GPU 1.79 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 16.8 ms, jetées 0
+  1 main_1080p30.ts                 1920x1080  30.0 i/s   0.00 Mb/s décodage 0.65 ms  pertes TS 0  
+  2 proxy_360p30.ts                  640x360   30.0 i/s   0.00 Mb/s décodage 0.92 ms  pertes TS 0  
+--- t=8 s | composition GPU 1.52 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 16.9 ms, jetées 0
+  1 main_1080p30.ts                 1920x1080  30.0 i/s   0.00 Mb/s décodage 0.43 ms  pertes TS 0  
+  2 proxy_360p30.ts                  640x360   30.0 i/s   0.00 Mb/s décodage 0.70 ms  pertes TS 0  
+--- t=9 s | composition GPU 1.43 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 17.0 ms, jetées 0
+  1 main_1080p30.ts                 1920x1080  30.0 i/s   0.00 Mb/s décodage 0.42 ms  pertes TS 0  
+  2 proxy_360p30.ts                  640x360   30.0 i/s   0.00 Mb/s décodage 0.83 ms  pertes TS 0  
+--- t=10 s | composition GPU 1.33 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 17.2 ms, jetées 0
+  1 main_1080p30.ts                 1920x1080  30.0 i/s   0.00 Mb/s décodage 0.46 ms  pertes TS 0  
+  2 proxy_360p30.ts                  640x360   30.0 i/s   0.00 Mb/s décodage 0.68 ms  pertes TS 0  
+--- t=11 s | composition GPU 1.59 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 16.7 ms, jetées 0
+  1 main_1080p30.ts                 1920x1080  30.0 i/s   0.00 Mb/s décodage 0.47 ms  pertes TS 0  
+  2 proxy_360p30.ts                  640x360   30.0 i/s   0.00 Mb/s décodage 0.62 ms  pertes TS 0  
+--- t=12 s | composition GPU 1.55 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 16.7 ms, jetées 0
+  1 main_1080p30.ts                 1920x1080  30.0 i/s   0.00 Mb/s décodage 0.50 ms  pertes TS 0  
+  2 proxy_360p30.ts                  640x360   30.0 i/s   0.00 Mb/s décodage 0.63 ms  pertes TS 0  
+--- t=13 s | composition GPU 1.96 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 16.7 ms, jetées 0
+  1 main_1080p30.ts                 1920x1080  30.0 i/s   0.00 Mb/s décodage 0.69 ms  pertes TS 0  
+  2 proxy_360p30.ts                  640x360   30.0 i/s   0.00 Mb/s décodage 0.95 ms  pertes TS 0  
+--- t=14 s | composition GPU 1.64 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 16.6 ms, jetées 0
+  1 main_1080p30.ts                 1920x1080  30.0 i/s   0.00 Mb/s décodage 0.47 ms  pertes TS 0  
+  2 proxy_360p30.ts                  640x360   30.0 i/s   0.00 Mb/s décodage 0.58 ms  pertes TS 0  
+--- t=15 s | composition GPU 1.52 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 16.7 ms, jetées 0
+  1 main_1080p30.ts                 1920x1080  30.0 i/s   0.00 Mb/s décodage 0.48 ms  pertes TS 0  
+  2 proxy_360p30.ts                  640x360   30.0 i/s   0.00 Mb/s décodage 0.64 ms  pertes TS 0  
+--- t=16 s | composition GPU 2.97 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 16.5 ms, jetées 0
+  1 main_1080p30.ts                 1920x1080  30.0 i/s   0.00 Mb/s décodage 0.99 ms  pertes TS 0  
+  2 proxy_360p30.ts                  640x360   30.0 i/s   0.00 Mb/s décodage 1.16 ms  pertes TS 0  
+--- t=17 s | composition GPU 1.59 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 16.5 ms, jetées 0
+  1 main_1080p30.ts                 1920x1080  30.1 i/s   0.00 Mb/s décodage 0.46 ms  pertes TS 0  
+  2 proxy_360p30.ts                  640x360   30.1 i/s   0.00 Mb/s décodage 0.67 ms  pertes TS 0  
+--- t=18 s | composition GPU 1.56 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 16.3 ms, jetées 0
+  1 main_1080p30.ts                 1920x1080  30.0 i/s   0.00 Mb/s décodage 0.46 ms  pertes TS 0  
+  2 proxy_360p30.ts                  640x360   30.0 i/s   0.00 Mb/s décodage 0.59 ms  pertes TS 0  
+--- t=19 s | composition GPU 1.41 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 16.3 ms, jetées 0
+  1 main_1080p30.ts                 1920x1080  30.0 i/s   0.00 Mb/s décodage 0.43 ms  pertes TS 0  
+  2 proxy_360p30.ts                  640x360   30.0 i/s   0.00 Mb/s décodage 0.47 ms  pertes TS 0  
+--- t=20 s | composition GPU 1.54 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 16.5 ms, jetées 0
+  1 main_1080p30.ts                 1920x1080  30.0 i/s   0.00 Mb/s décodage 0.47 ms  pertes TS 0  
+  2 proxy_360p30.ts                  640x360   30.0 i/s   0.00 Mb/s décodage 0.54 ms  pertes TS 0  
+--- t=21 s | composition GPU 1.61 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 16.5 ms, jetées 0
+  1 main_1080p30.ts                 1920x1080  30.0 i/s   0.00 Mb/s décodage 0.51 ms  pertes TS 0  
+  2 proxy_360p30.ts                  640x360   30.0 i/s   0.00 Mb/s décodage 0.53 ms  pertes TS 0  
+--- t=22 s | composition GPU 1.51 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 16.5 ms, jetées 0
+  1 main_1080p30.ts                 1920x1080  30.0 i/s   0.00 Mb/s décodage 0.49 ms  pertes TS 0  
+  2 proxy_360p30.ts                  640x360   30.0 i/s   0.00 Mb/s décodage 0.54 ms  pertes TS 0  
+--- t=23 s | composition GPU 1.51 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 16.6 ms, jetées 0
+  1 main_1080p30.ts                 1920x1080  30.0 i/s   0.00 Mb/s décodage 0.45 ms  pertes TS 0  
+  2 proxy_360p30.ts                  640x360   30.0 i/s   0.00 Mb/s décodage 0.59 ms  pertes TS 0  
+--- t=24 s | composition GPU 1.49 ms | PROGRAM = source 2 | encodeur 30 i/s, latence 16.4 ms, jetées 0
+  1 main_1080p30.ts                 1920x1080  30.0 i/s   0.00 Mb/s décodage 0.43 ms  pertes TS 0  
+  2 proxy_360p30.ts                  640x360   30.0 i/s   0.00 Mb/s décodage 0.56 ms  pertes TS 0  
+--- t=25 s | composition GPU 1.46 ms | PROGRAM = source 2 | encodeur 30 i/s, latence 16.2 ms, jetées 0
+  1 main_1080p30.ts                 1920x1080  30.0 i/s   0.00 Mb/s décodage 0.45 ms  pertes TS 0  
+  2 proxy_360p30.ts                  640x360   30.0 i/s   0.00 Mb/s décodage 0.51 ms  pertes TS 0  
+--- t=26 s | composition GPU 1.80 ms | PROGRAM = source 2 | encodeur 30 i/s, latence 16.2 ms, jetées 0
+  1 main_1080p30.ts                 1920x1080  29.8 i/s   0.00 Mb/s décodage 0.66 ms  pertes TS 0  
+  2 proxy_360p30.ts                  640x360   29.8 i/s   0.00 Mb/s décodage 0.60 ms  pertes TS 0  
+--- t=27 s | composition GPU 1.58 ms | PROGRAM = source 2 | encodeur 30 i/s, latence 16.3 ms, jetées 0
+  1 main_1080p30.ts                 1920x1080  30.2 i/s   0.00 Mb/s décodage 0.45 ms  pertes TS 0  
+  2 proxy_360p30.ts                  640x360   30.2 i/s   0.00 Mb/s décodage 0.44 ms  pertes TS 0  
+--- t=28 s | composition GPU 1.55 ms | PROGRAM = source 2 | encodeur 30 i/s, latence 16.1 ms, jetées 0
+  1 main_1080p30.ts                 1920x1080  30.0 i/s   0.00 Mb/s décodage 0.49 ms  pertes TS 0  
+  2 proxy_360p30.ts                  640x360   30.0 i/s   0.00 Mb/s décodage 0.46 ms  pertes TS 0  
+--- t=29 s | composition GPU 1.73 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 16.3 ms, jetées 0
+  1 main_1080p30.ts                 1920x1080  30.0 i/s   0.00 Mb/s décodage 0.54 ms  pertes TS 0  
+  2 proxy_360p30.ts                  640x360   30.0 i/s   0.00 Mb/s décodage 0.73 ms  pertes TS 0  
+--- t=30 s | composition GPU 1.52 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 16.3 ms, jetées 0
+  1 main_1080p30.ts                 1920x1080  30.0 i/s   0.00 Mb/s décodage 0.44 ms  pertes TS 0  
+  2 proxy_360p30.ts                  640x360   30.0 i/s   0.00 Mb/s décodage 0.58 ms  pertes TS 0  
+
+Arrêt...
+Encodeur : 901 images entrées, 901 sorties, 0 jetées, 30.6 Mo écrits dans zu_s3_program.ts
+Statistiques : zu_s3_stats.csv

@@ -1,0 +1,155 @@
+# Rapport Phase 0 — Spike S3 (régie GPU Windows)
+
+Date : 20/12/2026 · Machine : DESKTOP-8SS2JNB, Windows 11 Pro 10.0.26300
+Dossier : `Zu-S3-Regie-Windows\` (zip fourni, aucun fichier source modifié)
+Binaire testé : celui du commit `453b91f` (compilé en croisé avec Zig/clang, libsrt 1.5.4)
+
+> **Archivage** : ce dossier contient le rapport, tous les CSV, les journaux console et les captures. Les sorties PROGRAM `.ts` (30 à 60 Mo chacune) restent sur le PC de test ; leurs caractéristiques ffprobe sont reprises dans le rapport.
+
+## Synthèse
+
+| Étape | Résultat |
+|---|---|
+| 1. `--list` + tests | OK : Intel UHD 620 + Quick Sync H.264 détectés ; **tous les tests passent** (ffmpeg présent, donc les tests de bout en bout ont tourné) |
+| 2. Régie 2 fichiers, 30 s | OK : sortie PROGRAM valide (H.264 High 1920x1080 30/1, 900 images, 30,03 s, 8,34 Mb/s, décodage ffmpeg sans erreur). Ce fichier a ensuite été écrasé, voir § 7 ; le passage de 40 s qui le remplace est valide lui aussi |
+| 3. Capacité | **16 sources 1080p30 tenues** : moyenne 30,00 i/s à N = 4, 8, 12 et 16, zéro perte. Creux d'une seconde sous 29 i/s (≥ 28,81) dès N=8, toujours compensés la seconde suivante. Moteur de décodage vidéo du GPU à **51 %** pour N=16 |
+| 3b. Capacité chaîne complète | **16 sources 1080p30 + MULTIVIEW + encodage PROGRAM** : toutes les sources ≥ 29,13 i/s, encodeur 1801/1801 images, **0 jetée**, 4 sorties valides. Un pic isolé à N=16 (composition 29 ms, encodeur 26 i/s pendant 1 s, rattrapé) — voir § 8 |
+| Fenêtre MULTIVIEW | Capturée (`capture_multiview_program1.jpg`, `capture_multiview_program2.jpg`). **Commutation PROGRAM 1 → 2 → 1 vérifiée** au clavier |
+| 4. Réseau | Règle « Zu SRT » UDP 7401,7403 entrante (profil Privé) ; Wi-Fi `TP-Link_2.4GHz_FA26C3` passé de Public à **Privé** ; **IPv4 = 192.168.0.189/24** |
+| 5. ADB / APK | platform-tools 37.0.4 installé. **Aucun téléphone détecté** (`adb devices` vide), APK introuvable sur le PC : non installé |
+| 6. Régie SRT | `zu_s3.exe --srt 7401 --srt 7403` a démarré correctement : écoute sur 0.0.0.0:7401 et 7403, latence SRT 120 ms. Arrêté au bout d'environ 155 s, le test téléphone étant reporté |
+
+Aucune erreur et aucun HRESULT d'échec pendant toute la séance.
+
+## 1. Diagnostic
+
+```
+GPU :
+  0 : Intel(R) UHD Graphics 620 [Intel] 128 Mo VRAM
+  1 : Microsoft Basic Render Driver [Microsoft (logiciel)] 0 Mo VRAM
+Encodeurs H.264 matériels (Media Foundation) :
+  0 : Intel® Quick Sync Video H.264 Encoder MFT  VEN_8086
+  1 : Intel® Quick Sync Video H.264 Encoder MFT  VEN_8086
+```
+
+Tests `zu_s3_tests.exe "%TEMP%"` : [1] CRC-32/MPEG-2, [2] démultiplexage TS 1080p30 (60 AU, AAC, PTS réguliers, SPS 1920x1080, IDR en tête), [3] blocs aléatoires, [4] perte de paquet (discontinuité détectée, image jetée), [5] muxer C++ validé par ffprobe/ffmpeg (h264,1920,1080,60) → **TOUS LES TESTS PASSENT**, code de sortie 0.
+
+Remarque : l'encodeur Quick Sync apparaît deux fois (deux MFT énumérés pour le même GPU).
+
+## 2. Régie complète, 2 sources fichier, 30 s
+
+Démarrage : décodeurs matériels prêts (1080p profil 100 niveau 40 ; 360p profil 100 niveau 30), encodeur Quick Sync 8000 kb/s.
+Fin : `Encodeur : 900 images entrées, 900 sorties, 1 jetées, 30.5 Mo écrits dans zu_s3_program.ts`.
+
+ffprobe sur `zu_s3_program.ts` (31 312 340 octets) : mpegts, h264 High, yuv420p, 1920x1080, r_frame_rate = avg_frame_rate = 30/1, durée 30,033 s, débit 8 340 689 b/s, **900 images comptées** ; `ffmpeg -v error -f null` : aucune erreur.
+
+Résumé de `zu_s3_stats.csv` (60 lignes = 30 s × 2 sources) :
+
+| Source | i/s (après t=1 s) min / moy / max | décodage ms moy / max | pertes CC / PES / erreurs décodage |
+|---|---|---|---|
+| main_1080p30.ts | 29,70 / 30,00 / 30,41 | 0,67 / 2,30 | 0 / 0 / 0 |
+| proxy_360p30.ts | 29,70 / 30,00 / 30,41 | 0,90 / 3,14 | 0 / 0 / 0 |
+
+Composition GPU : moy 2,36 ms, max 4,87 ms (1re seconde). Encodeur : 29–30 i/s, latence moy 17,0 ms, max 25,5 ms (pic t=19–21 s, en même temps qu'un pic de décodage du 360p à 3 ms).
+La 1re seconde affiche 45 i/s (rattrapage au démarrage).
+
+## 3. Capacité de décodage 1080p30 (headless, sans encodage, 60 s)
+
+| N | i/s min (t>1 s) | i/s moy | secondes < 29 i/s | décodage ms moy / max | pertes | Verdict |
+|---|---|---|---|---|---|---|
+| 4 | 29,84 | 30,00 | 0 | ≈1,4 / 2,7 | 0 | OK |
+| 8 | 28,91 | 30,00 | 5 (sur 4 sources) | ≈1,0–1,45 / 12,8 | 0 | sous 29 i/s : arrêt prévu par la consigne, levé ensuite |
+| 12 | 28,81 | 30,02 | 2 (source #10) | ≈1,4–2,2 / 29,1 | 0 | OK en moyenne |
+| 16 | 28,96 | 30,00 | 5 (#11 ×4, #13 ×1) | ≈2,0–3,5 / 28,7 | 0 | OK en moyenne |
+
+N=12 et N=16 ont été lancés après coup, à ta demande. Les creux sous 29 i/s suivent le même schéma qu'à N=8 : une seconde basse, puis environ 31 i/s la seconde suivante.
+
+**Vérification de la charge GPU** (passage de contrôle N=16, 25 s, compteurs `GPU Engine` du processus zu_s3) : décodage vidéo moy **50,8 %**, max 51,8 % ; 3D 0 % (normal : `--no-encode`, headless, sans composition) ; environ 10 s de CPU en 25 s (≈ 0,4 cœur). Le moteur Quick Sync ne travaille qu'à moitié pour 16 flux 1080p30 à ≈ 8 Mb/s. **En extrapolant, la limite serait vers 28–30 flux**, sans compter la composition et l'encodage. La vraie contrainte viendra plutôt du réseau Wi-Fi et de la composition.
+
+Les pics de décodage montent à ≈ 25–29 ms pour N ≥ 12 (contre 2,7 ms à N=4). C'est la file d'attente du moteur partagé. La cadence tient, mais ces pics s'ajouteront à la latence.
+
+Détail pour N=8 : les creux tombent tous à t=22 s (#2, #7, #8 ≈ 28,96) et à t=55 s (#4, #7 ≈ 28,91). La seconde suivante monte à ≈31,05 i/s : une image passe d'une seconde de mesure à la suivante, la moyenne reste à 30,00 et il n'y a aucune perte. **Ce n'est probablement pas une saturation** : le pic de décodage passe pourtant de 2,7 ms à 12,8 ms entre N=4 et N=8, la marge diminue. Pour trouver la vraie limite, il faudrait lancer N=12 et N=16 ou retenir un critère sur la moyenne.
+
+Fichiers : `capacite_{4,8,12,16}.csv` et `.log`.
+(Un premier essai à N=4 a été interrompu par mon propre filtrage de sortie (code -1) ; il a été relancé intégralement, et c'est le second essai qui figure ici.)
+
+## 4. Pare-feu et réseau (élevé via UAC)
+
+- `New-NetFirewallRule -DisplayName "Zu SRT" -Direction Inbound -Action Allow -Protocol UDP -LocalPort 7401,7403 -Profile Private` → Enabled True, Inbound, Allow, Private.
+  Écart avec `4-ouvrir-pare-feu.bat` (`profile=any`) : la règle ne s'applique qu'au profil Privé, puisque le Wi-Fi y est désormais. Sur un réseau classé Public (par exemple un partage de connexion), elle ne s'appliquera pas.
+- `Set-NetConnectionProfile -InterfaceAlias "Wi-Fi 3" -NetworkCategory Private` : `TP-Link_2.4GHz_FA26C3` passe de Public à Privé.
+- **IPv4 locale : 192.168.0.189** (masque /24, interface Wi-Fi 3, seule adresse non locale).
+
+## 5. ADB et APK
+
+- `winget install Google.PlatformTools` : version 37.0.4 installée (mise à niveau d'une installation existante), alias `adb` ajouté.
+- `adb devices -l` : liste vide, aucun téléphone en USB avec débogage autorisé.
+- `zu-s1-premier-signal-debug.apk` est introuvable sur le PC (LISEZMOI : « APK fourni séparément »). **Non installé.**
+
+## 6. Régie SRT
+
+(Arrêté depuis, voir § 7.) `zu_s3.exe --srt 7401 --srt 7403` a été lancé (PID 26136). La fenêtre s'appelle « Zu S3 — MULTIVIEW — 0 sources — composition 0.00 ms — PROGRAM : source 1 ». Les sockets UDP écoutent sur 0.0.0.0:7401 et 0.0.0.0:7403. Sortie console : `srt_session.log`. **Aucune caméra n'a encore été reçue.**
+
+## 7. Compléments (même soirée, contrôle du PC)
+
+### Régie SRT sans source
+Journal `srt_session.log` (le programme l'avait bien écrit, il n'était que tamponné) :
+```
+[srt] en écoute sur UDP 7401 (latence 120 ms)
+[srt] en écoute sur UDP 7403 (latence 120 ms)
+Encodeur : Intel® Quick Sync Video H.264 Encoder MFT, 8000 kb/s -> zu_s3_program.ts
+--- t=1 s | composition GPU 0.98 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 8.2 ms, jetées 0
+--- t=5 s | composition GPU 0.00 ms | PROGRAM = source 1 | encodeur 27 i/s, latence 23.9 ms, jetées 3
+... stable ensuite : 30 i/s, ≈ 16 ms, jetées 3
+```
+Sans aucune source, la régie encode un PROGRAM noir en continu, à 30 i/s, dans `zu_s3_program.ts`. **Ce fichier est le même que celui de l'étape 2, qui a donc été écrasé.** Le processus a été arrêté par `Stop-Process`, sans passer par Échap : le fichier de cette session SRT n'a pas été finalisé proprement.
+
+### Étape 2 rejouée (40 s)
+`etape2_program.ts` : h264 1920x1080 30/1, **1199 images**, 40,03 s, aucune erreur ffmpeg.
+Bilan de l'encodeur : `1199 images entrées, 1199 sorties, 2 jetées`. Statistiques dans `etape2_stats.csv`, journal dans `etape2_relance.log`.
+
+### Fenêtre MULTIVIEW et commutation
+- `capture_multiview_program1.jpg` : titre « Zu S3 — MULTIVIEW — 2 sources — composition 3.05 ms — PROGRAM : source 1 ». Deux vignettes côte à côte : la 1080p à gauche, la 360p agrandie à droite, avec son incrustation de timecode.
+- Passage de 30 s avec commutation au clavier : touche 2 → « PROGRAM : source 2 » (`capture_multiview_program2.jpg`), touche 1 → retour à la source 1. Composition entre 1,46 et 1,64 ms.
+  Sortie `commutation_program.ts` : 901 images, 30,03 s, aucune erreur ffmpeg ; bilan `901 entrées, 901 sorties, 0 jetées`. Je n'ai pas vérifié image par image que la sortie montre bien la source 2 après la commutation.
+- **Clavier AZERTY** : la régie réagit aux touches physiques 1 à 9 de la rangée du haut (`&`, `é`, `"`…), sans Maj. Envoyer le caractère « 2 » (avec Maj) ne fait rien. C'est probablement un test sur le code de touche virtuelle VK_1 à VK_9, et ça fonctionne bien.
+
+## 8. Capacité en chaîne complète (fenêtre + composition + encodage Quick Sync)
+
+Commande : `zu_s3.exe --file media\main_1080p30.ts --clones N --duration 60 --csv capacite_full_N.csv`. C'est la même mesure qu'au § 3, mais **sans** `--headless --no-encode`. La sortie PROGRAM est renommée `capacite_full_N.ts` après chaque passage. La charge GPU est relevée avec `\GPU Engine(*)\Utilization Percentage`, filtrée sur le PID de zu_s3, toutes les 2 s.
+
+| N | i/s source min (t>1 s) | s < 29 | décodage ms max | composition ms moy / max | encodeur : latence ms moy / max, i/s min | images jetées | GPU : décodage / traitement vidéo / 3D |
+|---|---|---|---|---|---|---|---|
+| 4 | 28,93 | 9 (sur 4 sources) | 7,1 | 4,1 / 5,0 | 21,2 / 22,8 · 30 | 0 | 48,6 % / 48,4 % / 11,2 % |
+| 8 | 29,19 | 0 | 7,9 | 3,7 / 5,7 | 20,6 / 21,8 · 30 | 0 | 48,5 % / 45,9 % / 10,7 % |
+| 12 | 28,98 | 1 | 14,9 | 4,9 / 8,6 | 21,3 / 22,2 · 30 | 0 | 58,8 % / 54,4 % / 9,6 % |
+| 16 | 29,13 | 0 | 15,9 | 6,6 / **29,2** | 28,5 / 31,7 · **26** | 0 | 68,8 % / 62,6 % / 10,3 % |
+
+Les quatre sorties sont valides : 1920x1080, **1801 images**, 60,03 s, aucune erreur ffmpeg.
+
+**Lecture :**
+- **16 caméras 1080p30 passent sur ce portable** (UHD 620), chaîne complète comprise, sans perte ni image jetée.
+- À N=16, il reste peu de marge. La composition dépasse 10 ms pendant 5 secondes sur 60, et entre t=55 et 58 s elle atteint 19–29 ms, pour un budget de 33 ms par image. L'encodeur passe alors de 27 à 26 i/s, puis rattrape à 32 et 35 i/s. La latence moyenne de l'encodeur monte de 21 à 28,5 ms. Pour la production, prévoir **12 caméras maximum sur ce PC** paraît raisonnable.
+- **Le moteur « Video Decode » d'Intel sert aussi à l'encodage Quick Sync.** Il est donc déjà à environ 48 % dès N=4, et ce compteur ne suit pas le nombre de sources de façon linéaire. C'est un indicateur de tendance, pas une jauge de capacité.
+- **« Video Processing » (≈ 46–63 %)** correspond à la mise à l'échelle des vignettes MULTIVIEW. Il augmente avec N et deviendra le prochain goulot avec la composition.
+- La 3D reste vers 10 %, ce qui laisse de la place pour des titres et incrustations.
+
+Fichiers : `capacite_full_{4,8,12,16}.csv`, `.log`, `.ts`.
+
+## Anomalies à examiner (sans gravité)
+
+0. **Fichier de sortie fixe** : chaque lancement écrase `zu_s3_program.ts` et `zu_s3_stats.csv`, même une session SRT sans source. C'est ce qui a effacé le résultat de l'étape 2. Il faudrait horodater le nom ou ajouter une option `--out`.
+0b. **Pas de repère visuel du PROGRAM dans MULTIVIEW** : seule la barre de titre indique la source à l'antenne. Il n'y a ni bordure rouge ni vignette PROGRAM ou PREVIEW.
+0c. **Une régie sans source encode du noir** sans fin et remplit le disque d'environ 1 Mo/s.
+
+1. **Mb/s = 0,00** pour les sources fichier (colonne `input_mbps` à 0) : le compteur ne mesure probablement que l'entrée SRT. À vérifier.
+2. **`enc_dropped` = 1 dès la 1re seconde** et constant, alors que le bilan indique « 900 entrées, 900 sorties » : les compteurs se contredisent, ou une image d'amorçage est comptée à part.
+3. **Sortie console tamponnée** quand elle est redirigée vers un fichier : `srt_session.log` est resté vide pendant que le programme tournait, puis s'est rempli à l'arrêt. Pour suivre une session en direct depuis le journal, ajouter `setvbuf`/`fflush`.
+4. Encodeur Quick Sync listé deux fois.
+
+## Reste à faire
+
+- Installer l'APK : brancher le téléphone, activer le débogage USB, puis `adb install -r <chemin>\zu-s1-premier-signal-debug.apk`.
+- Démarrer la caméra (IP 192.168.0.189, ports 7401/7403) et relever les statistiques SRT.
+- Relancer la régie SRT le jour du test (`5-cameras-telephones.bat`), puis la quitter avec Échap pour que la sortie soit finalisée.
+- Capacité avec des flux SRT réels : le Wi-Fi 2,4 GHz (`TP-Link_2.4GHz`) sera sans doute la vraie limite, bien avant le GPU.

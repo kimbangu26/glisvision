@@ -39,7 +39,9 @@ La confirmation par profilage (GPUView, PIX ou Nsight) fait partie de la mesure 
 | Compilation de tout le code Windows (D3D11, Media Foundation, Win32) | ✅ Compilé en croisé (Zig/clang, cible x86_64-windows-gnu, `-Wall -Wextra` sans avertissement) et édition de liens réussie, **avec une libsrt factice**. La vraie libsrt est téléchargée par CMake chez toi |
 | Exécutable Windows complet avec la **vraie** libsrt 1.5.4 | ✅ Compilé en croisé (Zig/clang 22, x86_64-windows-gnu, liaison statique). Ne dépend que de DLL système Windows 10/11 : d3d11, dxgi, MFPlat, ole32, oleaut32, user32, winmm, ws2_32, UCRT |
 | Compilation MSVC (Visual Studio) | ❓ Pas encore faite (facultative : le binaire croisé suffit pour les mesures) |
-| Exécution sur un vrai GPU : décodage, composition, encodage, SRT | ❌ **Rien n'a encore tourné.** Aucune mesure n'existe |
+| Exécution sur un vrai GPU : décodage, composition, encodage | ✅ **Mesuré le 20/12/2026** sur Intel UHD 620 + Quick Sync (Windows 11) : tests OK, 16 sources 1080p30 tenues avec MULTIVIEW et encodage PROGRAM, 0 image jetée. Rapport : [resultats/2026-12-20-uhd620](resultats/2026-12-20-uhd620/rapport-phase0-S3.md) |
+| Réception SRT depuis un téléphone | ⏳ Écoute UDP 7401/7403 vérifiée, aucun téléphone encore connecté |
+| NVENC, AMF, profilage zéro copie (GPUView/PIX) | ❓ Pas encore fait |
 
 ## 3. Construire
 
