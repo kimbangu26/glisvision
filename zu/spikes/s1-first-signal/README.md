@@ -124,7 +124,14 @@ Prérequis : JDK 17 ou plus récent, SDK Android (plateforme 36). Dans `android/
 ./gradlew :app:assembleDebug     # APK de débogage
 ```
 
-Sous Windows : `gradlew.bat` avec les mêmes tâches.
+Sous Windows : `gradlew.bat` avec les mêmes tâches (APK compilé ainsi le 21/12/2026 avec le JDK Temurin 17.0.21 et build-tools 36).
+
+⚠️ **Nom d'utilisateur Windows avec un espace** (par exemple `C:\Users\PC User`) : la compilation échoue avec `java.io.IOException: Unable to establish loopback connection`, causée par `UnixDomainSockets.connect … Invalid argument`. Le JDK ne parvient pas à créer son socket AF_UNIX interne dans un TEMP dont le chemin contient un espace. Contournement : un dossier sans espace pour toutes les JVM.
+```powershell
+New-Item -ItemType Directory -Force C:\Users\Public\jdktmp
+$env:JAVA_TOOL_OPTIONS = "-Djdk.net.unixdomain.tmpdir=C:\Users\Public\jdktmp"
+.\gradlew.bat :app:assembleDebug
+```
 
 ## 7. Dépendances
 
