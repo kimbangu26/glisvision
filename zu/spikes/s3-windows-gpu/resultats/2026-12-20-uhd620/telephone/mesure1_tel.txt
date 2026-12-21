@@ -1,0 +1,28 @@
+﻿    5s  main: 5,4 Mb/s RTT 94 ms perte 0 retr 0 drop 0 file 0
+   13s  main: 5,6 Mb/s RTT 18 ms perte 0 retr 0 drop 0 file 0
+   24s  main: 4,9 Mb/s RTT 19 ms perte 0 retr 0 drop 0 file 44
+   32s  main: 5,8 Mb/s RTT 29 ms perte 0 retr 0 drop 0 file 0
+   39s  main: 4,6 Mb/s RTT 10 ms perte 0 retr 0 drop 0 file 0
+   46s  main: 5,5 Mb/s RTT 142 ms perte 0 retr 0 drop 0 file 0
+   52s  main: déconnecté (Connection was broken)
+   58s  main: déconnecté (Connection setup failure: connection timed out)
+   64s  main: déconnecté (Connection setup failure: connection timed out)
+   70s  main: déconnecté (Connection setup failure: connection timed out)
+   76s  main: déconnecté (Connection setup failure: connection timed out)
+   82s  main: déconnecté (Connection setup failure: connection timed out)
+   88s  main: déconnecté (Connection setup failure: connection timed out)
+   94s  main: déconnecté (Connection setup failure: connection timed out)
+  100s  main: déconnecté (Connection setup failure: connection timed out)
+  106s  main: déconnecté (Connection setup failure: connection timed out)
+  112s  main: déconnecté (Connection setup failure: connection timed out)
+  118s  main: déconnecté (Connection setup failure: connection timed out)
+  124s  main: déconnecté (Connection setup failure: connection timed out)
+  130s  main: déconnecté (Connection setup failure: connection timed out)
+  136s  main: déconnecté (Connection setup failure: connection timed out)
+  142s  main: déconnecté (Connection setup failure: connection timed out)
+  148s  main: déconnecté (Connection setup failure: connection timed out)
+  154s  main: déconnecté (Connection setup failure: connection timed out)
+  160s  main: déconnecté (Connection setup failure: connection timed out)
+  166s  main: déconnecté (Connection setup failure: connection timed out)
+  172s  main: déconnecté (Connection setup failure: connection timed out)
+  178s  main: déconnecté (Connection setup failure: connection timed out)

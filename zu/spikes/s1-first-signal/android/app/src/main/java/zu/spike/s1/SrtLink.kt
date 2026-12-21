@@ -71,8 +71,8 @@ class SrtLink(
         if (!connected || s == null) return "$name: déconnecté ${if (lastError.isNotEmpty()) "($lastError)" else ""}"
         return runCatching {
             val st = s.bistats(true, true)
-            "%s: %.1f Mb/s RTT %.0f ms perte %d retr %d drop %d file %d".format(
-                name, st.mbpsSendRate, st.msRTT, st.pktSndLoss, st.pktRetrans, st.pktSndDrop + dropped.get().toInt(), queue.size
+            "%s: %.1f Mb/s RTT %.0f ms perte %d retr %d drop %d file %d tampon %d ms".format(
+                name, st.mbpsSendRate, st.msRTT, st.pktSndLoss, st.pktRetrans, st.pktSndDrop + dropped.get().toInt(), queue.size, st.msSndBuf
             )
         }.getOrElse { "$name: stats indisponibles" }
     }

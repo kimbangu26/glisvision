@@ -199,7 +199,30 @@ Même téléphone et même pièce. Réglages : débit 5 000 kb/s, latence SRT 25
 
 **Le Wi-Fi était bien pire pendant cette prise** : l'aller-retour SRT a dépassé 1 s à plusieurs reprises, avec des pertes dès le démarrage, et l'image est restée figée environ 5 s vers t = 100–108 s. La comparaison entre les réglages n'est donc pas concluante : le réseau varie plus d'une minute à l'autre que l'effet des réglages. Ces réglages n'ont toutefois pas suffi à protéger l'image sur ce Wi-Fi 2,4 GHz.
 
-**Défaut régie à corriger : la latence ne redescend pas après une coupure.** Elle était stable à 400 ms (soit 300 ms de la prise 1 plus les 130 ms de réserve SRT supplémentaires). Après la coupure, elle est passée à 633 ms et y est restée jusqu'à la fin (relevés 633 et 634 ms une minute plus tard). SRT livre les paquets à latence fixe : le retard supplémentaire d'environ 7 images s'accumule donc dans la régie, entre la sortie SRT et l'affichage (file de décodage ou de présentation). La régie devrait jeter les images en retard pour revenir à la latence nominale, comme le fait déjà la file de l'encodeur.
+**La latence ne redescend pas après un saut.** Elle était stable à 400 ms (300 ms de la prise 1 plus les 130 ms de réserve SRT supplémentaires). Elle est passée à 633 ms et y est restée jusqu'à la fin (relevés 633 et 634 ms une minute plus tard). Une première analyse attribuait ce retard à une file de la régie. C'était faux : la régie ne garde que la dernière image de chaque source. La vraie cause est établie au § 10.2.
+
+### 10.2 Cause du saut de latence : le correcteur de dérive SRT (corrigé)
+
+**Mesures ajoutées** (commit de ce jour) :
+- Régie : *retard à l'arrivée* = (heure d'arrivée − PTS caméra) − plus petite valeur observée, par seconde (colonnes `arrival_lag_ms` / `arrival_lag_max_ms` du CSV). Elle indique tout retard pris avant la régie. Avec des fichiers, elle reste de 1 à 6 ms.
+- Régie : *tampon SRT*, la durée de vidéo retenue par le récepteur SRT (`msRcvBuf`).
+- Téléphone : *retard encodeur* (sortie MediaCodec − heure de passage dans GL) et *tampon* d'envoi SRT (`msSndBuf`), en plus de la file d'envoi de `SrtLink`.
+
+**Prises de 3 à 4 minutes, 5 Mb/s, latence SRT 250 ms** (fichiers `telephone/mesure*`) :
+
+| Prise | Avant le saut | Après le saut | Côté téléphone |
+|---|---|---|---|
+| mesure 2 | arrivée 35–135 ms | **~500 ms dès t = 38 s**, jusqu'à la fin | file d'envoi 0 |
+| mesure 3 | arrivée 6 ms, tampon SRT 237 ms | **arrivée 169 ms, tampon SRT 400 ms** dès t ≈ 27 s, jusqu'à la fin | encodeur 27 ms constant, file 0, tampon d'envoi ≈ 0–70 ms |
+| sans correcteur de dérive | arrivée 6–15 ms, tampon SRT 228–238 ms | aucun saut en 4 min, malgré deux pics réseau (RTT ≈ 100 ms, 42 paquets perdus et récupérés) | identique |
+
+Dans la prise « mesure 3 », la hausse du retard à l'arrivée (+163 ms) est exactement celle du tampon de réception SRT (+163 ms), alors que rien ne change côté téléphone. Le retard est donc retenu par le récepteur SRT de la régie : son correcteur de dérive d'horloge (*drift tracer*) décale d'un coup l'heure de livraison et ne revient pas en arrière.
+
+**Correction** : la régie désactive ce correcteur (`SRTO_DRIFTTRACER = false` sur le socket d'écoute, hérité par chaque caméra). Les trois prises précédentes avaient sauté entre 25 et 60 s ; la prise de 4 min sans correcteur n'a pas sauté. C'est une forte présomption, pas une preuve sur une longue durée.
+
+**À surveiller** : sans correcteur, la dérive réelle entre l'horloge du téléphone et celle du PC n'est plus compensée. Elle n'est que de quelques ppm, soit quelques dizaines de ms par heure au pire, mais il faut la mesurer sur une session d'une heure ou plus.
+
+**Autre incident** : lors de la première prise « mesure » (`telephone/mesure1_plantage.log`), la régie s'est arrêtée seule après 45 s. Il n'y a eu ni message, ni événement Windows, ni ligne « Arrêt… ». Le fait ne s'est pas reproduit en trois prises (≈ 10 min). Cause inconnue à ce jour.
 
 **Prochaine étape réseau** : tester en 5 GHz ou avec le téléphone près du routeur, pour séparer l'effet du Wi-Fi de celui des réglages.
 

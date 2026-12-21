@@ -4,6 +4,7 @@
 #include <ws2tcpip.h>
 
 #include <chrono>
+#include <cstdlib>
 #include <fstream>
 
 #include <srt.h>
@@ -42,6 +43,7 @@ void Source::decodeAu(const uint8_t* au, size_t n, int64_t pts90k) {
                     sps_.profileIdc, sps_.levelIdc);
         decoder_ = std::move(d);
     }
+    noteArrival(pts90k);
     const int64_t t0 = nowTick();
     const bool ok = decoder_->decode(au, n, pts90k, [this](FramePtr f) {
         ++frames_;
@@ -50,6 +52,21 @@ void Source::decodeAu(const uint8_t* au, size_t n, int64_t pts90k) {
     });
     decodeMsAcc_ = decodeMsAcc_ + double(nowTick() - t0) / 1000.0;
     if (!ok) ++errors_;
+}
+
+void Source::noteArrival(int64_t pts90k) {
+    if (pts90k < 0) return;
+    const int64_t now = nowTick();
+    std::lock_guard<std::mutex> lk(mu_);
+    // Saut de PTS de plus de 10 s (reconnexion, rebouclage 33 bits) : nouvelle référence.
+    if (lastPts90k_ >= 0 && std::llabs(pts90k - lastPts90k_) > 10 * 90000) lagBaseUs_ = INT64_MAX;
+    lastPts90k_ = pts90k;
+    const int64_t off = now - pts90k * 100 / 9;   // µs, à une constante près (horloges différentes)
+    if (off < lagBaseUs_) lagBaseUs_ = off;
+    const double lag = double(off - lagBaseUs_) / 1000.0;
+    lagSumMs_ += lag;
+    ++lagCount_;
+    if (lag > lagMaxMs_) lagMaxMs_ = lag;
 }
 
 SourceStats Source::snapshot() {
@@ -72,6 +89,16 @@ SourceStats Source::snapshot() {
     s.height = sps_.height;
     s.connected = connected_;
     s.transport = transportStats();
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        if (lagCount_) {
+            s.arrivalLagMs = lagSumMs_ / double(lagCount_);
+            s.arrivalLagMaxMs = lagMaxMs_;
+        }
+        lagSumMs_ = 0;
+        lagMaxMs_ = -1;
+        lagCount_ = 0;
+    }
     return s;
 }
 
@@ -149,8 +176,10 @@ std::string SrtSource::transportStats() {
     if (!connected_) return "déconnecté";
     SRT_TRACEBSTATS st{};
     if (srt_bstats(sock_, &st, 1) != 0) return {};
-    char line[160];
-    std::snprintf(line, sizeof line, "RTT %.1f ms, perdus %d, jetés %d, %.2f Mb/s", st.msRTT, st.pktRcvLoss, st.pktRcvDrop, st.mbpsRecvRate);
+    char line[200];
+    // tampon SRT : durée de vidéo retenue côté réception (≈ latence SRT en régime normal)
+    std::snprintf(line, sizeof line, "RTT %.1f ms, perdus %d, jetés %d, %.2f Mb/s, tampon SRT %d ms", st.msRTT, st.pktRcvLoss,
+                  st.pktRcvDrop, st.mbpsRecvRate, st.msRcvBuf);
     return line;
 }
 
@@ -163,6 +192,11 @@ bool SrtListener::start(GpuContext& gpu, int port, int latencyMs, OnSource onSou
     int live = SRTT_LIVE;
     srt_setsockflag(listener_, SRTO_TRANSTYPE, &live, sizeof live);
     srt_setsockflag(listener_, SRTO_RCVLATENCY, &latencyMs, sizeof latencyMs);
+    // Correcteur de dérive d'horloge SRT désactivé : sur Wi-Fi (téléphone Galaxy A05, 21/12/2026), il a décalé
+    // l'heure de livraison de +160 à +450 ms d'un coup, sans jamais revenir (tampon de réception 237 -> 400 ms).
+    // Sans lui, la dérive réelle entre les horloges téléphone et PC (quelques ppm) ne représente que quelques dizaines de ms par heure au pire.
+    bool driftTracer = false;
+    srt_setsockflag(listener_, SRTO_DRIFTTRACER, &driftTracer, sizeof driftTracer);
     sockaddr_in sa{};
     sa.sin_family = AF_INET;
     sa.sin_port = htons(uint16_t(port));

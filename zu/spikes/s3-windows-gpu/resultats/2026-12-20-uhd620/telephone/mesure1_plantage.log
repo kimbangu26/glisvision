@@ -1,0 +1,98 @@
+GPU : Intel(R) UHD Graphics 620 [Intel]
+[srt] en écoute sur UDP 7401 (latence 250 ms)
+[srt] en écoute sur UDP 7403 (latence 250 ms)
+Encodeur : Intel® Quick Sync Video H.264 Encoder MFT, 8000 kb/s -> prise_mesure.ts (dès la première image reçue)
+
+En route. Fenêtre : touches 1-9 = source vers PROGRAM, Échap = quitter.
+
+--- t=1 s | composition GPU 0.00 ms | PROGRAM = source 1 | encodeur 0 i/s, latence 0.0 ms, jetées 0
+--- t=2 s | composition GPU 0.00 ms | PROGRAM = source 1 | encodeur 0 i/s, latence 0.0 ms, jetées 0
+[srt] connexion acceptée : zu/cam1/main @192.168.0.190 (streamid "#!::r=zu/cam1/main,m=publish")
+--- t=3 s | composition GPU 0.00 ms | PROGRAM = source 1 | encodeur 0 i/s, latence 0.0 ms, jetées 0
+  1 zu/cam1/main @192.168.0.190        0x0      0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 0  retard arrivée -1 ms (max -1)  RTT 100.0 ms, perdus 0, jetés 0, 0.00 Mb/s
+--- t=4 s | composition GPU 0.00 ms | PROGRAM = source 1 | encodeur 0 i/s, latence 0.0 ms, jetées 0
+  1 zu/cam1/main @192.168.0.190        0x0      0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 0  retard arrivée -1 ms (max -1)  RTT 100.0 ms, perdus 0, jetés 0, 0.12 Mb/s
+[zu/cam1/main @192.168.0.190] décodeur matériel prêt : 1280x720 (profil 100, niveau 31)
+PROGRAM : première image reçue, encodage démarré -> prise_mesure.ts
+--- t=5 s | composition GPU 3.77 ms | PROGRAM = source 1 | encodeur 18 i/s, latence 15.9 ms, jetées 2
+  1 zu/cam1/main @192.168.0.190     1280x720   29.8 i/s   5.86 Mb/s décodage 8.48 ms  pertes TS 0  retard arrivée 27 ms (max 169)  RTT 364.5 ms, perdus 0, jetés 0, 6.00 Mb/s
+--- t=6 s | composition GPU 4.86 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 15.9 ms, jetées 2
+  1 zu/cam1/main @192.168.0.190     1280x720   32.0 i/s   6.14 Mb/s décodage 3.72 ms  pertes TS 0  retard arrivée 37 ms (max 158)  RTT 63.0 ms, perdus 0, jetés 0, 7.74 Mb/s
+--- t=7 s | composition GPU 4.60 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 15.3 ms, jetées 2
+  1 zu/cam1/main @192.168.0.190     1280x720   30.0 i/s   4.97 Mb/s décodage 3.70 ms  pertes TS 0  retard arrivée 4 ms (max 9)  RTT 30.1 ms, perdus 0, jetés 0, 5.12 Mb/s
+--- t=8 s | composition GPU 4.44 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 14.9 ms, jetées 2
+  1 zu/cam1/main @192.168.0.190     1280x720   30.0 i/s   5.35 Mb/s décodage 2.66 ms  pertes TS 0  retard arrivée 6 ms (max 17)  RTT 45.6 ms, perdus 0, jetés 0, 5.06 Mb/s
+--- t=9 s | composition GPU 4.37 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 15.4 ms, jetées 2
+  1 zu/cam1/main @192.168.0.190     1280x720   26.0 i/s   4.46 Mb/s décodage 2.07 ms  pertes TS 5  retard arrivée 35 ms (max 129)  RTT 256.6 ms, perdus 61, jetés 61, 4.38 Mb/s
+--- t=10 s | composition GPU 4.49 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 15.2 ms, jetées 2
+  1 zu/cam1/main @192.168.0.190     1280x720   30.0 i/s   5.64 Mb/s décodage 2.04 ms  pertes TS 5  retard arrivée 18 ms (max 54)  RTT 58.4 ms, perdus 0, jetés 0, 6.78 Mb/s
+--- t=11 s | composition GPU 4.30 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 14.9 ms, jetées 2
+  1 zu/cam1/main @192.168.0.190     1280x720   24.0 i/s   4.43 Mb/s décodage 2.09 ms  pertes TS 5  retard arrivée 34 ms (max 99)  RTT 20.0 ms, perdus 0, jetés 0, 5.01 Mb/s
+--- t=12 s | composition GPU 4.56 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 15.0 ms, jetées 2
+  1 zu/cam1/main @192.168.0.190     1280x720   32.0 i/s   5.95 Mb/s décodage 2.24 ms  pertes TS 5  retard arrivée 31 ms (max 81)  RTT 13.6 ms, perdus 0, jetés 0, 5.97 Mb/s
+--- t=13 s | composition GPU 4.36 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 15.6 ms, jetées 2
+  1 zu/cam1/main @192.168.0.190     1280x720   30.0 i/s   5.33 Mb/s décodage 2.60 ms  pertes TS 5  retard arrivée 17 ms (max 31)  RTT 20.5 ms, perdus 0, jetés 0, 5.70 Mb/s
+--- t=14 s | composition GPU 4.24 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 15.8 ms, jetées 2
+  1 zu/cam1/main @192.168.0.190     1280x720   26.0 i/s   5.12 Mb/s décodage 2.27 ms  pertes TS 5  retard arrivée 23 ms (max 83)  RTT 19.2 ms, perdus 0, jetés 0, 4.78 Mb/s
+--- t=15 s | composition GPU 4.30 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 15.2 ms, jetées 2
+  1 zu/cam1/main @192.168.0.190     1280x720   25.0 i/s   4.83 Mb/s décodage 1.97 ms  pertes TS 5  retard arrivée 26 ms (max 71)  RTT 49.1 ms, perdus 0, jetés 0, 5.44 Mb/s
+--- t=16 s | composition GPU 4.18 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 16.1 ms, jetées 2
+  1 zu/cam1/main @192.168.0.190     1280x720   21.0 i/s   6.01 Mb/s décodage 1.65 ms  pertes TS 5  retard arrivée 50 ms (max 132)  RTT 15.1 ms, perdus 0, jetés 0, 5.91 Mb/s
+--- t=17 s | composition GPU 4.22 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 14.9 ms, jetées 2
+  1 zu/cam1/main @192.168.0.190     1280x720   25.0 i/s   5.38 Mb/s décodage 1.77 ms  pertes TS 5  retard arrivée 28 ms (max 78)  RTT 28.8 ms, perdus 0, jetés 0, 5.47 Mb/s
+--- t=18 s | composition GPU 4.42 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 15.8 ms, jetées 2
+  1 zu/cam1/main @192.168.0.190     1280x720   20.0 i/s   4.49 Mb/s décodage 3.33 ms  pertes TS 5  retard arrivée 47 ms (max 130)  RTT 21.3 ms, perdus 0, jetés 0, 5.19 Mb/s
+--- t=19 s | composition GPU 4.37 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 16.0 ms, jetées 2
+  1 zu/cam1/main @192.168.0.190     1280x720   14.0 i/s   4.54 Mb/s décodage 1.99 ms  pertes TS 5  retard arrivée 73 ms (max 145)  RTT 30.7 ms, perdus 0, jetés 0, 5.23 Mb/s
+--- t=20 s | composition GPU 3.70 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 16.4 ms, jetées 2
+  1 zu/cam1/main @192.168.0.190     1280x720   25.0 i/s   6.32 Mb/s décodage 2.36 ms  pertes TS 5  retard arrivée 60 ms (max 268)  RTT 19.8 ms, perdus 0, jetés 0, 5.67 Mb/s
+--- t=21 s | composition GPU 3.73 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 16.1 ms, jetées 2
+  1 zu/cam1/main @192.168.0.190     1280x720   29.0 i/s   5.22 Mb/s décodage 1.98 ms  pertes TS 5  retard arrivée 28 ms (max 81)  RTT 12.8 ms, perdus 0, jetés 0, 5.68 Mb/s
+--- t=22 s | composition GPU 3.65 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 15.9 ms, jetées 2
+  1 zu/cam1/main @192.168.0.190     1280x720   23.0 i/s   4.46 Mb/s décodage 2.05 ms  pertes TS 5  retard arrivée 23 ms (max 62)  RTT 13.7 ms, perdus 0, jetés 0, 3.99 Mb/s
+--- t=23 s | composition GPU 3.56 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 16.5 ms, jetées 2
+  1 zu/cam1/main @192.168.0.190     1280x720   22.0 i/s   5.82 Mb/s décodage 2.76 ms  pertes TS 5  retard arrivée 64 ms (max 162)  RTT 11.8 ms, perdus 0, jetés 0, 5.83 Mb/s
+--- t=24 s | composition GPU 3.62 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 16.3 ms, jetées 2
+  1 zu/cam1/main @192.168.0.190     1280x720   15.0 i/s   4.35 Mb/s décodage 2.07 ms  pertes TS 5  retard arrivée 82 ms (max 175)  RTT 22.6 ms, perdus 0, jetés 0, 4.18 Mb/s
+--- t=25 s | composition GPU 3.44 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 16.2 ms, jetées 2
+  1 zu/cam1/main @192.168.0.190     1280x720   19.0 i/s   5.98 Mb/s décodage 2.09 ms  pertes TS 5  retard arrivée 66 ms (max 216)  RTT 18.0 ms, perdus 0, jetés 0, 7.34 Mb/s
+--- t=26 s | composition GPU 3.80 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 16.2 ms, jetées 2
+  1 zu/cam1/main @192.168.0.190     1280x720   22.0 i/s   5.18 Mb/s décodage 2.34 ms  pertes TS 5  retard arrivée 51 ms (max 83)  RTT 20.6 ms, perdus 0, jetés 0, 5.43 Mb/s
+--- t=27 s | composition GPU 3.62 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 15.5 ms, jetées 2
+  1 zu/cam1/main @192.168.0.190     1280x720   31.0 i/s   5.69 Mb/s décodage 2.09 ms  pertes TS 5  retard arrivée 27 ms (max 93)  RTT 22.5 ms, perdus 0, jetés 0, 5.66 Mb/s
+--- t=28 s | composition GPU 3.77 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 15.8 ms, jetées 2
+  1 zu/cam1/main @192.168.0.190     1280x720   30.0 i/s   5.31 Mb/s décodage 1.82 ms  pertes TS 5  retard arrivée 18 ms (max 36)  RTT 14.6 ms, perdus 0, jetés 0, 5.36 Mb/s
+--- t=29 s | composition GPU 3.93 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 15.5 ms, jetées 2
+  1 zu/cam1/main @192.168.0.190     1280x720   22.0 i/s   4.62 Mb/s décodage 1.83 ms  pertes TS 5  retard arrivée 54 ms (max 113)  RTT 15.1 ms, perdus 0, jetés 0, 4.71 Mb/s
+--- t=30 s | composition GPU 3.96 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 15.7 ms, jetées 2
+  1 zu/cam1/main @192.168.0.190     1280x720   13.0 i/s   4.58 Mb/s décodage 2.41 ms  pertes TS 5  retard arrivée 78 ms (max 159)  RTT 16.3 ms, perdus 0, jetés 0, 4.30 Mb/s
+--- t=31 s | composition GPU 5.29 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 20.1 ms, jetées 2
+  1 zu/cam1/main @192.168.0.190     1280x720   13.0 i/s   4.72 Mb/s décodage 2.60 ms  pertes TS 5  retard arrivée 188 ms (max 371)  RTT 46.3 ms, perdus 0, jetés 0, 6.93 Mb/s
+--- t=32 s | composition GPU 4.29 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 22.8 ms, jetées 2
+  1 zu/cam1/main @192.168.0.190     1280x720   15.0 i/s   6.17 Mb/s décodage 2.69 ms  pertes TS 5  retard arrivée 105 ms (max 229)  RTT 17.1 ms, perdus 0, jetés 0, 4.51 Mb/s
+--- t=33 s | composition GPU 4.24 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 22.4 ms, jetées 2
+  1 zu/cam1/main @192.168.0.190     1280x720   15.0 i/s   4.23 Mb/s décodage 3.06 ms  pertes TS 5  retard arrivée 276 ms (max 389)  RTT 25.5 ms, perdus 0, jetés 0, 5.68 Mb/s
+--- t=34 s | composition GPU 4.56 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 20.8 ms, jetées 2
+  1 zu/cam1/main @192.168.0.190     1280x720   15.0 i/s   5.38 Mb/s décodage 3.32 ms  pertes TS 5  retard arrivée 226 ms (max 348)  RTT 28.6 ms, perdus 0, jetés 0, 6.39 Mb/s
+--- t=35 s | composition GPU 4.95 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 20.6 ms, jetées 2
+  1 zu/cam1/main @192.168.0.190     1280x720   31.0 i/s   5.90 Mb/s décodage 2.47 ms  pertes TS 5  retard arrivée 154 ms (max 200)  RTT 17.8 ms, perdus 0, jetés 0, 5.32 Mb/s
+--- t=36 s | composition GPU 5.16 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 20.0 ms, jetées 2
+  1 zu/cam1/main @192.168.0.190     1280x720   26.7 i/s   4.82 Mb/s décodage 3.68 ms  pertes TS 5  retard arrivée 159 ms (max 192)  RTT 12.2 ms, perdus 0, jetés 0, 4.97 Mb/s
+--- t=37 s | composition GPU 4.96 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 20.4 ms, jetées 2
+  1 zu/cam1/main @192.168.0.190     1280x720   17.3 i/s   4.96 Mb/s décodage 4.29 ms  pertes TS 5  retard arrivée 208 ms (max 304)  RTT 25.0 ms, perdus 0, jetés 0, 5.69 Mb/s
+--- t=38 s | composition GPU 4.65 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 17.6 ms, jetées 2
+  1 zu/cam1/main @192.168.0.190     1280x720   29.0 i/s   6.05 Mb/s décodage 2.66 ms  pertes TS 5  retard arrivée 170 ms (max 310)  RTT 20.4 ms, perdus 0, jetés 0, 5.00 Mb/s
+--- t=39 s | composition GPU 4.28 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 16.3 ms, jetées 2
+  1 zu/cam1/main @192.168.0.190     1280x720   15.0 i/s   4.69 Mb/s décodage 2.82 ms  pertes TS 5  retard arrivée 238 ms (max 363)  RTT 8.7 ms, perdus 0, jetés 0, 4.80 Mb/s
+--- t=40 s | composition GPU 4.68 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 16.6 ms, jetées 2
+  1 zu/cam1/main @192.168.0.190     1280x720   15.0 i/s   5.40 Mb/s décodage 2.30 ms  pertes TS 5  retard arrivée 228 ms (max 308)  RTT 36.7 ms, perdus 0, jetés 0, 6.27 Mb/s
+--- t=41 s | composition GPU 4.68 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 16.9 ms, jetées 2
+  1 zu/cam1/main @192.168.0.190     1280x720   20.0 i/s   4.86 Mb/s décodage 2.72 ms  pertes TS 5  retard arrivée 215 ms (max 299)  RTT 83.8 ms, perdus 0, jetés 0, 4.52 Mb/s
+--- t=42 s | composition GPU 6.36 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 18.9 ms, jetées 2
+  1 zu/cam1/main @192.168.0.190     1280x720   20.0 i/s   6.37 Mb/s décodage 2.44 ms  pertes TS 5  retard arrivée 275 ms (max 361)  RTT 143.2 ms, perdus 0, jetés 0, 7.21 Mb/s
+--- t=43 s | composition GPU 7.09 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 17.0 ms, jetées 2
+  1 zu/cam1/main @192.168.0.190     1280x720   27.0 i/s   5.73 Mb/s décodage 3.19 ms  pertes TS 5  retard arrivée 182 ms (max 262)  RTT 61.2 ms, perdus 0, jetés 0, 5.78 Mb/s
+--- t=44 s | composition GPU 5.17 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 16.4 ms, jetées 2
+  1 zu/cam1/main @192.168.0.190     1280x720   28.9 i/s   5.00 Mb/s décodage 2.53 ms  pertes TS 5  retard arrivée 160 ms (max 194)  RTT 33.0 ms, perdus 0, jetés 0, 5.06 Mb/s
+--- t=45 s | composition GPU 5.17 ms | PROGRAM = source 1 | encodeur 29 i/s, latence 16.2 ms, jetées 2
+  1 zu/cam1/main @192.168.0.190     1280x720   29.7 i/s   5.42 Mb/s décodage 3.68 ms  pertes TS 5  retard arrivée 166 ms (max 199)  RTT 136.1 ms, perdus 0, jetés 0, 5.83 Mb/s

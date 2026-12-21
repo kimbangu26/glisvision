@@ -63,6 +63,20 @@ class Pipeline(private val ctx: Context, val cfg: SpikeConfig) {
 
     var cameraInfo = ""
         private set
+
+    // Retard de l'encodeur principal : sortie de MediaCodec − PTS (heure de passage dans GL, base BOOTTIME).
+    // Mesure de diagnostic : dit si le retard vu par la régie naît dans le téléphone avant l'envoi SRT.
+    private val encLagLock = Any()
+    private var encLagSumMs = 0.0
+    private var encLagMaxMs = -1.0
+    private var encLagCount = 0
+    private fun noteEncoderLag(ptsUs: Long) {
+        val lagMs = (SystemClock.elapsedRealtimeNanos() - ptsUs * 1000) / 1e6
+        synchronized(encLagLock) {
+            encLagSumMs += lagMs; encLagCount++
+            if (lagMs > encLagMaxMs) encLagMaxMs = lagMs
+        }
+    }
     private var lastStatsAt = 0L
     private var lastMainFrames = 0L; private var lastMainBytes = 0L
     private var lastProxyFrames = 0L; private var lastProxyBytes = 0L
@@ -83,6 +97,7 @@ class Pipeline(private val ctx: Context, val cfg: SpikeConfig) {
         // Flux principal (vidéo + audio)
         mainMux = TsMuxer(TsChunker { mainLink.offer(it) }, withAudio = true)
         mainEnc = VideoEncoder("main", cfg.mainWidth, cfg.mainHeight, cfg.fps, cfg.mainBitrate, 1) { au, ptsUs, key ->
+            noteEncoderLag(ptsUs)
             val t = ticks(ptsUs * 1000)
             if (t >= 0) { mainMux.writeVideo(au, t, keyFrame = key); mainMux.flush() }
         }
@@ -148,6 +163,10 @@ class Pipeline(private val ctx: Context, val cfg: SpikeConfig) {
             appendLine("GL %.1f i/s, capteur→GL %.1f ms (moyenne)".format((r - lastRendered) / dt, gl.avgCaptureToGlMs))
             appendLine("main  %s %.1f i/s %.2f Mb/s%s".format(mainEnc.codecName, (mf - lastMainFrames) / dt, (mb - lastMainBytes) * 8 / dt / 1e6,
                 if (mainEnc.lowLatencyApplied) " [faible latence]" else ""))
+            synchronized(encLagLock) {
+                if (encLagCount > 0) appendLine("main  retard encodeur %.0f ms (max %.0f)".format(encLagSumMs / encLagCount, encLagMaxMs))
+                encLagSumMs = 0.0; encLagMaxMs = -1.0; encLagCount = 0
+            }
             proxyEnc?.let { appendLine("proxy %s %.1f i/s %.2f Mb/s".format(it.codecName, (pf - lastProxyFrames) / dt, (pb - lastProxyBytes) * 8 / dt / 1e6)) }
             appendLine("audio AAC ${audio.framesOut} trames, horodatage : ${audio.timestampSource}")
             appendLine(mainLink.statsLine())

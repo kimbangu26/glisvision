@@ -3,6 +3,7 @@
 // Une source lente ou perdue ne bloque ni les autres ni le compositeur (invariant I-2).
 #pragma once
 #include <atomic>
+#include <cstdint>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -25,6 +26,10 @@ struct SourceStats {
     uint64_t droppedPes = 0;
     int width = 0, height = 0;
     bool connected = false;
+    // Retard pris AVANT la régie (téléphone + réseau + SRT) : (heure d'arrivée − PTS) − minimum observé.
+    // Le minimum sert de référence ; une hausse durable veut dire que les images arrivent de plus en plus tard.
+    double arrivalLagMs = -1;     // moyenne sur la dernière seconde (−1 : aucune image)
+    double arrivalLagMaxMs = -1;  // maximum sur la dernière seconde
     std::string transport;        // statistiques SRT (RTT, pertes) le cas échéant
 };
 
@@ -65,6 +70,12 @@ private:
     uint64_t lastFrames_ = 0, lastBytes_ = 0;
     double lastDecodeMsAcc_ = 0;
     int64_t lastSnapshotTick_ = 0;
+    // Mesure du retard à l'arrivée (fil de la source pour l'écriture, snapshot() pour la lecture : sous mu_).
+    void noteArrival(int64_t pts90k);
+    int64_t lagBaseUs_ = INT64_MAX;   // plus petit (arrivée − PTS) vu
+    int64_t lastPts90k_ = -1;
+    double lagSumMs_ = 0, lagMaxMs_ = -1;
+    uint64_t lagCount_ = 0;
 };
 
 // Fichier .ts lu en mémoire puis rejoué en boucle au rythme de ses PTS.

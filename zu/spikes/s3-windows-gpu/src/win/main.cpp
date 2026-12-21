@@ -253,7 +253,7 @@ int main(int argc, char** argv) {
     }
 
     std::ofstream csv(opt.csv);
-    csv << "t_s,source,width,height,decode_fps,input_mbps,decode_ms,cc_errors,dropped_pes,decode_errors,compose_gpu_ms,enc_fps,enc_latency_ms,enc_dropped\n";
+    csv << "t_s,source,width,height,decode_fps,input_mbps,decode_ms,cc_errors,dropped_pes,decode_errors,compose_gpu_ms,enc_fps,enc_latency_ms,enc_dropped,arrival_lag_ms,arrival_lag_max_ms\n";
 
     std::printf("\nEn route. Fenêtre : touches 1-9 = source vers PROGRAM, Échap = quitter.\n\n");
     std::fflush(stdout);   // console redirigée vers un fichier : journal lisible en direct
@@ -342,12 +342,14 @@ int main(int argc, char** argv) {
             std::lock_guard<std::mutex> lk(srcMu);
             for (size_t i = 0; i < sources.size(); ++i) {
                 SourceStats s = sources[i]->snapshot();
-                std::printf("  %zu %-28s %s %4dx%-4d %5.1f i/s %6.2f Mb/s décodage %.2f ms  pertes TS %llu  %s\n", i + 1,
-                            sources[i]->label().c_str(), s.connected ? "  " : "!!", s.width, s.height, s.decodeFps, s.inputMbps,
-                            s.avgDecodeMs, static_cast<unsigned long long>(s.ccErrors), s.transport.c_str());
+                std::printf("  %zu %-28s %s %4dx%-4d %5.1f i/s %6.2f Mb/s décodage %.2f ms  pertes TS %llu  retard arrivée %.0f ms (max %.0f)  %s\n",
+                            i + 1, sources[i]->label().c_str(), s.connected ? "  " : "!!", s.width, s.height, s.decodeFps, s.inputMbps,
+                            s.avgDecodeMs, static_cast<unsigned long long>(s.ccErrors), s.arrivalLagMs, s.arrivalLagMaxMs,
+                            s.transport.c_str());
                 csv << t << ',' << '"' << sources[i]->label() << '"' << ',' << s.width << ',' << s.height << ',' << s.decodeFps << ','
                     << s.inputMbps << ',' << s.avgDecodeMs << ',' << s.ccErrors << ',' << s.droppedPes << ',' << s.decodeErrors << ','
-                    << composeMs << ',' << encFps << ',' << (enc ? enc->avgLatencyMs() : 0) << ',' << (enc ? enc->dropped() : 0) << '\n';
+                    << composeMs << ',' << encFps << ',' << (enc ? enc->avgLatencyMs() : 0) << ',' << (enc ? enc->dropped() : 0) << ','
+                    << s.arrivalLagMs << ',' << s.arrivalLagMaxMs << '\n';
             }
             csv.flush();
             std::fflush(stdout);
