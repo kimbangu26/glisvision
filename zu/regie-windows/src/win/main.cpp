@@ -36,6 +36,7 @@
 #include "media.h"
 #include "mf_encoder.h"
 #include "live.h"
+#include "mixer.h"
 #include "qr.h"
 #include "sources.h"
 #include "ui.h"
@@ -176,6 +177,7 @@ struct Settings {
     std::vector<Scene> scenes;
     std::vector<Dest> dests;         // diffusion en direct
     bool iso = true;                 // enregistrer aussi chaque caméra telle quelle (ISO)
+    std::vector<std::string> mixLines;   // mélangeur audio (voir AudioMixer::save)
     std::wstring opened;             // dernière ouverture "AAAA-MM-JJ HH:MM"
     int maxCams = 0;                 // caméras vues dans ce projet
     bool logoOnStart = false;        // logo affiché dès l'ouverture (« logo permanent »)
@@ -218,6 +220,7 @@ struct Settings {
             else if (k == "cameras") maxCams = _wtoi(v.c_str());
             else if (k == "logo_actif") logoOnStart = v == L"1";
             else if (k == "iso") iso = v == L"1";
+            else if (k == "voie" || k == "mix_pgm" || k == "mix_casque" || k == "mix_mode") mixLines.push_back(line);
             else if (k == "destination") {
                 std::vector<std::wstring> p;
                 std::wstringstream ss(v);
@@ -248,6 +251,7 @@ struct Settings {
           << "cameras=" << maxCams << "\n"
           << "logo_actif=" << (logoOnStart ? 1 : 0) << "\n"
           << "iso=" << (iso ? 1 : 0) << "\n";
+        for (auto& l : mixLines) f << l << "\n";
         for (auto& d : dests) f << "destination=" << narrow(d.name) << "|" << d.url << "|" << protectKey(d.key) << "|" << (d.on ? 1 : 0) << "\n";
         for (auto& t : titles) f << "titre=" << narrow(t.name) << "|" << narrow(t.role) << "\n";
         for (auto& s : scenes) f << "scene=" << narrow(s.name) << "|" << narrow(s.source) << "|" << (s.title ? 1 : 0) << "\n";
@@ -694,7 +698,7 @@ HWND createWindow() {
     RegisterClassW(&wc);
     RECT r{0, 0, W * 2 / 3, H * 2 / 3};
     AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
-    return CreateWindowExW(WS_EX_ACCEPTFILES, L"ZuRegie", L"Zu Régie v0.3.3", WS_OVERLAPPEDWINDOW | WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT,
+    return CreateWindowExW(WS_EX_ACCEPTFILES, L"ZuRegie", L"Zu Régie v0.3.4", WS_OVERLAPPEDWINDOW | WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT,
                            r.right - r.left, r.bottom - r.top, nullptr, nullptr, wc.hInstance, nullptr);
 }
 
@@ -1127,6 +1131,41 @@ std::wstring clipboardText() {
     return s;
 }
 
+// --- écran Mélangeur audio (maquette 06)
+const RECT kMConsole{420, 16, 600, 60}, kMAfv{604, 16, 840, 60};
+const RECT kMLufs{1190, 14, 1530, 62};
+const RECT kMIn{12, 84, 1460, 712};
+RECT mixStrip(int k) { return RECT{30 + k * 118, 118, 140 + k * 118, 696}; }
+constexpr float kMFadTop = 192, kMFadBot = 588;
+const RECT kMBus{12, 724, 1460, 1068};
+const RECT kMPgm{30, 764, 170, 1056}, kMCasque{180, 764, 320, 1056}, kMIso{330, 764, 470, 1056};
+constexpr float kMBusTop = 830, kMBusBot = 960;
+const RECT kMIntercom{490, 764, 1442, 900}, kMPcInfo{490, 916, 1442, 1056};
+const RECT kMDet{1472, 84, 1908, 1068};
+constexpr float kMSlX0 = 1640, kMSlX1 = 1800;
+RECT mixSlider(int k) { return RECT{1490, 168 + k * 42, 1890, 204 + k * 42}; }   // 0 gain, 1 décalage, 2 panoramique
+const RECT kMHpf{1490, 298, 1690, 330}, kMGate{1700, 298, 1890, 330};
+const RECT kMEq{1490, 376, 1890, 560};
+RECT mixComp(int k) { return RECT{1490 + k * 100, 604, 1582 + k * 100, 648}; }
+const RECT kMRoutePgm{1490, 734, 1650, 766}, kMRouteCasque{1660, 734, 1890, 766};
+const RECT kMReset{1490, 1000, 1890, 1046};
+const RECT kPMixBtn{70, 894, 156, 922};
+const RECT kSMixBtn{1640, 526, 1884, 556};
+const float kCompThr[] = {0, -30, -24, -18, -12, -6};
+const float kCompRatio[] = {2, 3, 4, 6, 10};
+const float kCompAtk[] = {1, 5, 10, 20, 50};
+const float kCompRel[] = {50, 120, 250, 500};
+
+float faderY(float db, float top, float bot) { return bot - (db <= -60 ? 0.f : (std::min(db, 10.f) + 60) / 70.f) * (bot - top); }
+float yToDb(float y, float top, float bot) {
+    float db = std::clamp((bot - y) / (bot - top), 0.f, 1.f) * 70 - 60;
+    if (db < -59) return -60;
+    if (std::fabs(db) < 0.8f) return 0;
+    return std::round(db * 2) / 2;
+}
+float eqX(double f) { return float(kMEq.left) + float((std::log10(f) - std::log10(20.0)) / 3.0) * float(kMEq.right - kMEq.left); }
+float eqY(double db) { return float(kMEq.top + kMEq.bottom) / 2 - float(db / 15.0) * float(kMEq.bottom - kMEq.top) / 2; }
+
 struct PendView { std::string key, ip, caps, stat; std::wstring model, cam; int count = 0; };
 
 double cpuPercent() {   // charge du processeur depuis l'appel précédent
@@ -1182,7 +1221,7 @@ int main(int argc, char** argv) {
 
     GpuContext gpu;
     if (!gpu.init(opt.adapter)) return fatal(L"Aucun GPU Direct3D 11 avec décodage vidéo.");
-    std::printf("Zu Régie v0.3.3 — GPU : %s\n", gpu.adapterName.c_str());
+    std::printf("Zu Régie v0.3.4 — GPU : %s\n", gpu.adapterName.c_str());
     Compositor comp;
     if (!comp.init(gpu, W, H)) return fatal(L"Initialisation du compositeur impossible.");
     auto uiTex = comp.createBgra(), mixA = comp.createBgra(), mixB = comp.createBgra(), titleTex = comp.createBgra(),
@@ -1325,8 +1364,64 @@ int main(int argc, char** argv) {
     std::map<std::string, float> levels;   // dBFS lissé par source
     float masterDb = -90;
     Recorder rec;
-    AudioMonitor monitor;
-    int monitorCam = -1;
+    AudioMixer mixer;
+    mixer.startDevices();
+    // Voie du mélangeur d'une caméra ; une nouvelle voie en console fixe est coupée sauf la source du son du projet.
+    auto mixCh = [&](const std::wstring& name) -> MixerInput& {
+        const std::string id = narrow(name);
+        if (MixerInput* m = mixer.find(id)) return *m;
+        MixerInput& m = mixer.input(id, name, L"AAC", true);
+        m.s.mute = !cfg.afv && !cfg.audioFixed.empty() && name != cfg.audioFixed;
+        return m;
+    };
+    auto fixAudio = [&](const std::wstring& name) {   // « son fixe » : seule cette caméra est ouverte
+        cfg.audioFixed = name;
+        for (auto& m : mixer.inputs) if (m->camera) m->s.mute = m->id != narrow(name);
+    };
+    mixer.onAac = [&](const uint8_t* a, size_t n, int64_t pos) {
+        const int64_t pts = pos * 90000 / kMixRate + rec.audioOffset;
+        if (pts <= rec.lastAudioPts) return;
+        std::lock_guard<std::mutex> lk(rec.muxMu);
+        if (rec.mux && !rec.recWaitKey) rec.mux->writeAudio(a, n, pts);
+        for (auto* d : rec.outs) d->audio(a, n, pts);
+        rec.lastAudioPts = pts;
+    };
+    // ------------------------------------------------ mélangeur audio (maquette 06)
+    bool mixView = false;
+    std::string selMix;
+    int mixDrag = 0;          // 1 fader voie, 2 PROGRAM, 3 casque, 4 gain, 5 décalage, 6 panoramique, 7 bande d'égaliseur
+    std::string mixDragId;
+    int mixBand = -1;
+    auto mixStrips = [&](const std::vector<Camera>& cs) {   // caméras à l'écran, puis micro et son du PC
+        std::vector<MixerInput*> v;
+        for (auto& c : cs) if (c.main && !c.media && v.size() < 10) v.push_back(&mixCh(c.name));
+        for (const char* id : {"MICRO", "PC"}) if (MixerInput* m = mixer.find(id)) v.push_back(m);
+        return v;
+    };
+    auto saveMix = [&] { if (!cfg.path.empty()) { cfg.mixLines = mixer.save(); cfg.save(); } };
+    auto mixDragTo = [&](int x, int y) {
+        MixerInput* m = mixer.find(mixDragId);
+        const float fx = float(x), fy = float(y);
+        const float t = std::clamp((fx - kMSlX0) / (kMSlX1 - kMSlX0), 0.f, 1.f);
+        switch (mixDrag) {
+            case 1: if (m) m->s.fader = yToDb(fy, kMFadTop, kMFadBot); break;
+            case 2: mixer.pgm.fader = yToDb(fy, kMBusTop, kMBusBot); break;
+            case 3: mixer.casque.fader = yToDb(fy, kMBusTop, kMBusBot); break;
+            case 4: if (m) m->s.gain = std::round((t * 40 - 20) * 2) / 2; break;
+            case 5: if (m) m->s.delayMs = int(std::round(t * 50)) * 10; break;
+            case 6: if (m) { m->s.pan = std::round((t * 2 - 1) * 20) / 20; if (std::fabs(m->s.pan) < 0.08f) m->s.pan = 0; } break;
+            case 7:
+                if (m && mixBand >= 0) {
+                    const float mid = float(kMEq.top + kMEq.bottom) / 2, half = float(kMEq.bottom - kMEq.top) / 2;
+                    float db = std::clamp((mid - fy) / half * 15.f, -12.f, 12.f);
+                    db = std::round(db * 2) / 2;
+                    m->s.eq[mixBand] = std::fabs(db) < 0.6f ? 0.f : db;
+                }
+                break;
+            default: break;
+        }
+    };
+
     int ringPos = 0;
     std::map<std::string, std::string> lastTally;
     std::wstring status;
@@ -1597,6 +1692,11 @@ int main(int argc, char** argv) {
     auto openProject = [&](const std::string& path) {
         cfg = Settings{};
         cfg.load(path);
+        for (auto& m : mixer.inputs) { m->s = ChannelSettings{}; if (!m->camera) m->s.mute = true; if (m->id == "PC") m->s.toCasque = false; }
+        mixer.pgm = ChannelSettings{};
+        mixer.casque = ChannelSettings{};
+        mixer.load(cfg.mixLines);
+        mixer.dropouts = 0;
         cfg.opened = nowStamp();
         cfg.save();
         logo = Picture{};
@@ -1681,6 +1781,11 @@ int main(int argc, char** argv) {
                 }
             }
             ensureIsos();
+            if (!cfg.path.empty()) cfg.mixLines = mixer.save();
+            if (mixer.encode) {   // dérive entre l'horloge du son (PC) et le compteur d'images : on recale au-delà de 100 ms
+                const int64_t expect = rec.frames * 90000 / kFps, got = mixer.encodedSamples() * 90000 / kMixRate + rec.audioOffset;
+                if (std::llabs(expect - got) > 9000) rec.audioOffset += expect - got;
+            }
             if (++stageFrames % 5 == 0) {
                 std::printf("[profil] ms/image : program %.1f · audio %.1f · décor %.1f ms × %d · vidéos+étiquettes %.1f · affichage %.1f · retards %lld\n",
                             stageMs[4] / 150, stageMs[5] / 150, chromeCount ? stageMs[6] / chromeCount : 0.0, chromeCount, stageMs[8] / 150, stageMs[7] / 150, static_cast<long long>(lateFrames));
@@ -1950,7 +2055,7 @@ int main(int argc, char** argv) {
                 ui.text(L"ZU", rf(38, 0, 120, 84), Font::Title, colors::text);
                 ui.text(L"Régie vidéo multicaméra", rf(124, 0, 700, 84), Font::Body, colors::dim);
                 if (std::chrono::steady_clock::now() < statusUntil) ui.text(status, rf(620, 0, 1240, 84), Font::Small, amber, Align::Center);
-                ui.text(L"v0.3.3 · " + hw.windows + L" · " + hw.host, rf(1100, 0, 1680, 84), Font::Mono, colors::dim, Align::Right);
+                ui.text(L"v0.3.4 · " + hw.windows + L" · " + hw.host, rf(1100, 0, 1680, 84), Font::Mono, colors::dim, Align::Right);
                 button(kHFr, L"FR", btn, colors::text);
                 button(kHGear, L"⚙", btn, colors::text, Font::Large);
                 ui.fill(rf(0, 84, W, 85), line);
@@ -2111,6 +2216,92 @@ int main(int argc, char** argv) {
         };
         if (!gEvents.empty()) chromeDirty = true;
         for (const Ev& e : std::exchange(gEvents, {})) {
+            if (mixView) {   // ------------------------------------------------ écran Mélangeur audio
+                if (e.type == Ev::Drop || e.type == Ev::Char) continue;
+                if (e.type == Ev::Key) { if (e.code == VK_ESCAPE) { mixView = false; chromeDirty = true; } continue; }
+                if (e.type == Ev::Move || e.type == Ev::Up) {
+                    if (mixDrag) mixDragTo(e.x, e.y);
+                    if (e.type == Ev::Up && mixDrag) { mixDrag = 0; saveMix(); }
+                    continue;
+                }
+                if (e.type != Ev::Down) continue;
+                const int x = e.x, y = e.y;
+                const auto strips = mixStrips(cams);
+                MixerInput* sel = mixer.find(selMix);
+                if (!sel && !strips.empty()) sel = strips[0];
+                if (inside(kSBack, x, y)) { mixView = false; chromeDirty = true; continue; }
+                if (inside(kMConsole, x, y)) { cfg.afv = false; cfg.save(); continue; }
+                if (inside(kMAfv, x, y)) { cfg.afv = true; cfg.save(); continue; }
+                bool done = false;
+                for (size_t k = 0; k < strips.size() && !done; ++k) {
+                    const RECT r = mixStrip(int(k));
+                    if (!inside(r, x, y)) continue;
+                    MixerInput* m = strips[k];
+                    done = true;
+                    selMix = m->id;
+                    if (y >= r.bottom - 58) {
+                        if (x < r.left + 55) m->s.mute = !m->s.mute;
+                        else { const bool on = !m->s.solo; for (auto& o : mixer.inputs) o->s.solo = false; m->s.solo = on; }
+                        saveMix();
+                    } else if (y >= kMFadTop - 12 && y <= kMFadBot + 12 && x >= r.left + 48) {
+                        if (e.dbl) { m->s.fader = 0; saveMix(); }
+                        else { mixDrag = 1; mixDragId = m->id; mixDragTo(x, y); }
+                    }
+                }
+                if (done) continue;
+                // bus
+                if (inside(kMPgm, x, y)) {
+                    if (y >= kMPgm.bottom - 50) mixer.pgm.mute = !mixer.pgm.mute;
+                    else if (e.dbl) mixer.pgm.fader = 0;
+                    else if (x >= kMPgm.left + 60) { mixDrag = 2; mixDragTo(x, y); }
+                    saveMix();
+                    continue;
+                }
+                if (inside(kMCasque, x, y)) {
+                    if (y >= kMCasque.bottom - 50) mixer.casque.mute = !mixer.casque.mute;
+                    else if (e.dbl) mixer.casque.fader = 0;
+                    else if (x >= kMCasque.left + 60) { mixDrag = 3; mixDragTo(x, y); }
+                    saveMix();
+                    continue;
+                }
+                if (!sel) continue;
+                // détail de la voie choisie
+                for (int k = 0; k < 3; ++k)
+                    if (inside(mixSlider(k), x, y)) {
+                        if (e.dbl) { if (k == 0) sel->s.gain = 0; else if (k == 1) sel->s.delayMs = 0; else sel->s.pan = 0; saveMix(); }
+                        else { mixDrag = 4 + k; mixDragId = sel->id; mixDragTo(x, y); }
+                        done = true;
+                    }
+                if (done) continue;
+                if (inside(kMHpf, x, y)) { sel->s.hpf = !sel->s.hpf; saveMix(); continue; }
+                if (inside(kMGate, x, y)) { sel->s.gate = !sel->s.gate; saveMix(); continue; }
+                if (inside(kMEq, x, y)) {   // point le plus proche
+                    int best = 0;
+                    for (int b = 1; b < 4; ++b) if (std::fabs(eqX(kEqFreq[b]) - float(x)) < std::fabs(eqX(kEqFreq[best]) - float(x))) best = b;
+                    if (e.dbl) { sel->s.eq[best] = 0; saveMix(); }
+                    else { mixDrag = 7; mixDragId = sel->id; mixBand = best; mixDragTo(x, y); }
+                    continue;
+                }
+                auto cycle = [](float v, const float* list, size_t n) {
+                    for (size_t i = 0; i < n; ++i) if (std::fabs(list[i] - v) < 0.01f) return list[(i + 1) % n];
+                    return list[0];
+                };
+                if (inside(mixComp(0), x, y)) sel->s.compThr = cycle(sel->s.compThr, kCompThr, std::size(kCompThr));
+                else if (inside(mixComp(1), x, y)) sel->s.compRatio = cycle(sel->s.compRatio, kCompRatio, std::size(kCompRatio));
+                else if (inside(mixComp(2), x, y)) sel->s.compAtk = cycle(sel->s.compAtk, kCompAtk, std::size(kCompAtk));
+                else if (inside(mixComp(3), x, y)) sel->s.compRel = cycle(sel->s.compRel, kCompRel, std::size(kCompRel));
+                else if (inside(kMRoutePgm, x, y)) sel->s.toPgm = !sel->s.toPgm;
+                else if (inside(kMRouteCasque, x, y)) sel->s.toCasque = !sel->s.toCasque;
+                else if (inside(kMReset, x, y)) {
+                    const bool mute = sel->s.mute;
+                    sel->s = ChannelSettings{};
+                    sel->s.mute = mute;
+                    if (sel->id == "PC") sel->s.toCasque = false;
+                    say(sel->label + L" : réglages remis à zéro");
+                } else continue;
+                saveMix();
+                continue;
+            }
             if (outView) {   // ------------------------------------------------ écran Sorties
                 if (e.type == Ev::Drop) continue;
                 if (e.type == Ev::Char) {
@@ -2326,14 +2517,15 @@ int main(int argc, char** argv) {
                     else if (inside(kSTitle, x, y)) setTitle(!titleOn);
                     else if (inside(kSName, x, y)) focus = 1;
                     else if (inside(kSRole, x, y)) focus = 2;
+                    else if (inside(kSMixBtn, x, y)) { mixView = true; chromeDirty = true; }
                     else if (inside(kSAudioSrc, x, y)) {   // AFV -> chaque source en fixe -> AFV
                         std::vector<std::wstring> names;
                         for (auto& c : cams) if (c.main) names.push_back(c.name);
-                        if (cfg.afv) { if (!names.empty()) { cfg.afv = false; cfg.audioFixed = names[0]; } }
+                        if (cfg.afv) { if (!names.empty()) { cfg.afv = false; fixAudio(names[0]); } }
                         else {
                             auto it = std::find(names.begin(), names.end(), cfg.audioFixed);
                             if (it == names.end() || it + 1 == names.end()) cfg.afv = true;
-                            else cfg.audioFixed = *(it + 1);
+                            else fixAudio(*(it + 1));
                         }
                         cfg.save();
                     }
@@ -2413,21 +2605,22 @@ int main(int argc, char** argv) {
                         }
                     }
                 } else if (inside(kPAudio, x, y)) {
+                    if (inside(kPMixBtn, x, y)) { mixView = true; chromeDirty = true; continue; }
                     if (inside(kAfv, x, y)) {
                         cfg.afv = !cfg.afv;
-                        if (!cfg.afv && n) cfg.audioFixed = cams[size_t(pgm)].name;
+                        if (!cfg.afv && n) fixAudio(cams[size_t(pgm)].name);
                         cfg.save();
-                    } else if (inside(kPfl, x, y)) soloIdx = -1;
+                    } else if (inside(kPfl, x, y)) { for (auto& m : mixer.inputs) m->s.solo = false; }
                     int strip = 0;
                     for (int i = 0; i < n && strip < 13; ++i) {
                         if (!cams[size_t(i)].main) continue;
                         const RECT r = stripRect(strip++);
                         if (!inside(r, x, y)) continue;
-                        if (y >= r.bottom - 34 && x < r.left + 56) mutedSrc[cams[size_t(i)].name] = !mutedSrc[cams[size_t(i)].name];
-                        else if (y >= r.bottom - 34) soloIdx = soloIdx == i ? -1 : i;
-                        else if (!cfg.afv) { cfg.audioFixed = cams[size_t(i)].name; cfg.save(); }
+                        if (y >= r.bottom - 34 && x < r.left + 56) { auto& mm = mixCh(cams[size_t(i)].name).s; mm.mute = !mm.mute; }
+                        else if (y >= r.bottom - 34) { const bool on = !mixCh(cams[size_t(i)].name).s.solo; for (auto& m : mixer.inputs) m->s.solo = false; mixCh(cams[size_t(i)].name).s.solo = on; }
+                        else if (!cfg.afv) { fixAudio(cams[size_t(i)].name); cfg.save(); }
                     }
-                    if (inside(kMaster, x, y) && y >= kMaster.bottom - 34) monitor.muted = !monitor.muted;
+                    if (inside(kMaster, x, y) && y >= kMaster.bottom - 34) mixer.casque.mute = !mixer.casque.mute;
                 } else if (inside(kPMacros, x, y)) {
                     for (int m = 0; m < 3; ++m) if (inside(kMacro[m], x, y)) runMacro(m);
                     if (x >= 1100) say(L"Intercom : prochaine version");
@@ -2551,42 +2744,237 @@ int main(int argc, char** argv) {
         mark(4);
         gStage = 5;
         // --- audio : vumètres de toutes les sources ; écoute et enregistrement de la source du son
-        const int listenIdx = soloIdx >= 0 ? soloIdx : audioIdx;
-        float masterPeak = -1;
-        for (int i = 0; i < n; ++i) {
+        for (int i = 0; i < n; ++i) {   // chaque caméra : AAC -> PCM -> voie du mélangeur
             const auto& c = cams[size_t(i)];
-            if (!c.main) continue;
+            if (!c.main || c.media) continue;
             auto packets = c.main->takeAudio();
             auto& m = meters[c.id];
-            if (!m) { m = std::make_unique<AudioMonitor>(); m->playback = false; }
+            MixerInput& mi = mixCh(c.name);
+            if (!m) {
+                m = std::make_unique<AudioMonitor>();
+                m->playback = false;
+                const std::string id = mi.id;
+                m->onPcm = [&mixer, id](const int16_t* pcm, size_t frames, int rate, int ch) { mixer.push16(id, pcm, frames, rate, ch); };
+            }
             for (auto& a : packets) m->push(a.adts.data(), a.adts.size());
-            const float pk = m->takePeak();
-            float& lv = levels[c.id];
-            const float db = pk > 0 ? 20.f * std::log10(pk) : (pk == 0 ? -90.f : -90.f);
-            lv = pk >= 0 ? std::max(db, lv - 1.2f) : std::max(-90.f, lv - 1.2f);
-            const bool muted = mutedSrc[c.name];
-            if (i == audioIdx && !muted && pk >= 0) masterPeak = std::max(masterPeak, pk);
-            if (i == listenIdx) {
-                if (monitorCam != i) { monitor.reset(); monitorCam = i; }
-                if (!(muted && i == audioIdx && soloIdx < 0))
-                    for (auto& a : packets) monitor.push(a.adts.data(), a.adts.size());
-            }
-            if (i != audioIdx || muted || !rec.encoding() || !pgmFrames[size_t(i)]) continue;
-            const int64_t off = (rec.frames - 1) * 90000 / kFps - pgmFrames[size_t(i)]->pts90k;
-            if (rec.audioCam != i || std::llabs(off - rec.audioOffset) > 45000) { rec.audioOffset = off; rec.audioCam = i; }
-            std::lock_guard<std::mutex> lk(rec.muxMu);
-            for (auto& a : packets) {
-                const int64_t pts = a.pts90k + rec.audioOffset;
-                if (pts < 0 || pts <= rec.lastAudioPts) continue;
-                if (rec.mux && !rec.recWaitKey) rec.mux->writeAudio(a.adts.data(), a.adts.size(), pts);
-                for (auto* d : rec.outs) d->audio(a.adts.data(), a.adts.size(), pts);
-                rec.lastAudioPts = pts;
-            }
+            m->takePeak();
+            levels[c.id] = mi.s.mute ? -90.f : mi.inDb;
         }
-        masterDb = masterPeak > 0 ? std::max(20.f * std::log10(masterPeak), masterDb - 1.2f) : std::max(-90.f, masterDb - 1.2f);
+        if (n) mixer.setOnAir(narrow(cams[size_t(std::clamp(pgm, 0, n - 1))].name));
+        mixer.afv = cfg.afv;
+        soloIdx = -1;
+        for (int i = 0; i < n; ++i)
+            if (MixerInput* mi = mixer.find(narrow(cams[size_t(i)].name)); mi && mi->s.solo) { soloIdx = i; break; }
+        if (rec.encoding() && !mixer.encode) {   // nouvelle compression : l'horloge du son repart avec celle de l'image
+            mixer.resetEncodeClock();
+            rec.audioOffset = rec.frames * 90000 / kFps;
+            rec.lastAudioPts = -1;
+        }
+        mixer.encode = rec.encoding();
+        mixer.process();
+        masterDb = std::max(mixer.pgmDb[0], mixer.pgmDb[1]);
 
         mark(5);
         gStage = 6;
+        if (mixView) {   // ================================================ MÉLANGEUR AUDIO (maquette 06)
+            const auto strips = mixStrips(cams);
+            MixerInput* sel = mixer.find(selMix);
+            if (!sel && !strips.empty()) sel = strips[0];
+            {
+                ui.begin();
+                ui.clear(Color{0.035f, 0.04f, 0.05f, 1.f});
+                ui.fill(rf(0, 0, W, 76), Color{0.055f, 0.06f, 0.07f});
+                ui.fill(rf(0, 75, W, 76), line);
+                button(kSBack, L"← Régie", btn, colors::text);
+                ui.text(L"Mélangeur audio", rf(168, 0, 410, 76), Font::Normal, colors::text);
+                ui.fill(rf(416, 12, 844, 64), Color{0.04f, 0.045f, 0.055f}, 9);
+                if (!cfg.afv) ui.fill(rf(kMConsole), blue, 7); else ui.fill(rf(kMAfv), blue, 7);
+                ui.text(L"Console fixe", rf(kMConsole), Font::Button, cfg.afv ? colors::dim : colors::text, Align::Center);
+                ui.text(L"Audio Follow Video", rf(kMAfv), Font::Button, cfg.afv ? colors::text : colors::dim, Align::Center);
+                if (std::chrono::steady_clock::now() < statusUntil) ui.text(status, rf(856, 0, 1182, 76), Font::Small, amber);
+                else ui.textBlock(cfg.afv ? L"Les caméras suivent l'image ; micro et PC restent fixes." : L"Changer de caméra ne change pas le son.", rf(856, 16, 1182, 70), Font::Small, colors::dim);
+                ui.fill(rf(kMLufs), Color{0.03f, 0.035f, 0.04f}, 8);
+                ui.frame(rf(kMLufs), line, 1.5f, 8);
+                auto lu = [](double v) { return v <= -69 ? std::wstring(L"—") : wfmt(L"%.1f", v); };
+                ui.text(L"M " + lu(mixer.loud.momentary) + L" · S " + lu(mixer.loud.shortTerm) + L" · I " + lu(mixer.loud.integrated) + L" LUFS", rf(kMLufs), Font::Mono, colors::text, Align::Center);
+                ui.text(wfmt(L"48 kHz · bloc 10 ms · %d décrochage", mixer.dropouts) + (mixer.dropouts > 1 ? L"s" : L""), rf(1540, 0, 1906, 76), Font::Small, colors::dim, Align::Right);
+
+                auto knob = [&](float cx, float y) {
+                    ui.fill(rf(cx - 19, y - 9, cx + 19, y + 9), Color{0.80f, 0.82f, 0.86f}, 4);
+                    ui.fill(rf(cx - 19, y - 1, cx + 19, y + 1), Color{0.35f, 0.37f, 0.42f});
+                };
+                auto fadText = [](float db) { return db <= -60 ? std::wstring(L"-∞") : wfmt(L"%.1f", db); };
+                auto mutesolo = [&](const RECT& r, bool mute, bool solo, bool withSolo) {
+                    const RECT mb{r.left + 12, r.bottom - 46, r.left + 50, r.bottom - 10}, sb{r.left + 58, r.bottom - 46, r.left + 96, r.bottom - 10};
+                    button(mb, L"M", mute ? white : btn, mute ? colors::black : colors::text, Font::Button);
+                    if (withSolo) button(sb, L"S", solo ? blue : btn, colors::text, Font::Button, solo ? blue : line);
+                };
+
+                // ---- entrées
+                card(kMIn);
+                label(L"ENTRÉES", 30, 94);
+                if (strips.empty()) ui.text(L"Aucune entrée : connectez une caméra Zu (son AAC) ou un micro au PC.", rf(30, 130, 1440, 170), Font::Body, colors::dim);
+                for (size_t k = 0; k < strips.size(); ++k) {
+                    const MixerInput& m = *strips[k];
+                    const RECT r = mixStrip(int(k));
+                    const bool isSel = sel == strips[k];
+                    const bool live = !m.s.mute && m.s.fader > -60 && (!cfg.afv || !m.camera || (n && m.id == narrow(cams[size_t(std::clamp(pgm, 0, n - 1))].name)));
+                    ui.fill(rf(r), isSel ? Color{0.09f, 0.11f, 0.16f} : Color{0.07f, 0.075f, 0.09f}, 10);
+                    ui.frame(rf(r), isSel ? blue : line, isSel ? 2.f : 1.5f, 10);
+                    std::wstring name = upper(m.label);
+                    if (name.size() > 10) name = name.substr(0, 9) + L"…";
+                    ui.text(name, rf(float(r.left), float(r.top) + 6, float(r.right), float(r.top) + 34), Font::Button, colors::text, Align::Center);
+                    ui.text(m.present() ? (m.camera ? L"AAC" : m.kind) : L"silence", rf(float(r.left), float(r.top) + 34, float(r.right), float(r.top) + 58), Font::Mono,
+                            m.present() ? colors::dim : Color{0.45f, 0.30f, 0.12f}, Align::Center);
+                    meterV(float(r.left) + 14, kMFadTop - 6, kMFadBot + 6, m.meterDb);
+                    meterV(float(r.left) + 28, kMFadTop - 6, kMFadBot + 6, m.meterDb);
+                    const float fx = float(r.left) + 74;
+                    ui.fill(rf(fx - 3, kMFadTop, fx + 3, kMFadBot), Color{0.03f, 0.035f, 0.04f}, 3);
+                    ui.fill(rf(fx - 8, faderY(0, kMFadTop, kMFadBot) - 1, fx + 8, faderY(0, kMFadTop, kMFadBot) + 1), line);
+                    knob(fx, faderY(m.s.fader, kMFadTop, kMFadBot));
+                    ui.text(fadText(m.s.fader), rf(float(r.left), kMFadBot + 14, float(r.right), kMFadBot + 42), Font::Mono, live ? colors::text : colors::dim, Align::Center);
+                    if (cfg.afv && m.camera) ui.text(live ? L"● antenne" : L"suit l'image", rf(float(r.left), kMFadBot + 42, float(r.right), kMFadBot + 64), Font::Small, live ? red : colors::dim, Align::Center);
+                    mutesolo(r, m.s.mute, m.s.solo, true);
+                }
+
+                // ---- bus de sortie
+                card(kMBus);
+                label(L"BUS DE SORTIE", 30, 736);
+                auto busStrip = [&](const RECT& r, const wchar_t* t, const wchar_t* sub, const float* db, const ChannelSettings& s, const std::wstring& val, bool hi) {
+                    ui.fill(rf(r), hi ? Color{0.09f, 0.11f, 0.16f} : Color{0.07f, 0.075f, 0.09f}, 10);
+                    ui.frame(rf(r), hi ? Color{0.22f, 0.29f, 0.42f} : line, 1.5f, 10);
+                    ui.text(t, rf(float(r.left), float(r.top) + 6, float(r.right), float(r.top) + 34), Font::Button, colors::text, Align::Center);
+                    ui.text(sub, rf(float(r.left), float(r.top) + 34, float(r.right), float(r.top) + 56), Font::Mono, colors::dim, Align::Center);
+                    meterV(float(r.left) + 18, kMBusTop - 6, kMBusBot + 6, db[0]);
+                    meterV(float(r.left) + 32, kMBusTop - 6, kMBusBot + 6, db[1]);
+                    const float fx = float(r.left) + 92;
+                    ui.fill(rf(fx - 3, kMBusTop, fx + 3, kMBusBot), Color{0.03f, 0.035f, 0.04f}, 3);
+                    knob(fx, faderY(s.fader, kMBusTop, kMBusBot));
+                    ui.text(val, rf(float(r.left), kMBusBot + 4, float(r.right), kMBusBot + 30), Font::Mono, colors::text, Align::Center);
+                    const RECT mb{r.left + 12, r.bottom - 44, r.right - 12, r.bottom - 10};
+                    button(mb, s.mute ? L"COUPÉ" : L"M", s.mute ? white : btn, s.mute ? colors::black : colors::text, Font::Button);
+                };
+                const float pk = std::max(mixer.pgmDb[0], mixer.pgmDb[1]);
+                busStrip(kMPgm, L"PROGRAM", L"PGM + REC", mixer.pgmDb, mixer.pgm, pk <= -60 ? std::wstring(L"-∞ dBTP") : wfmt(L"%.1f dBTP", pk), true);
+                bool anySolo = false;
+                for (auto& m : mixer.inputs) anySolo |= m->s.solo;
+                busStrip(kMCasque, L"CASQUE", anySolo ? L"PFL (solo)" : L"mélange", mixer.casqueDb, mixer.casque, fadText(mixer.casque.fader), false);
+                ui.fill(rf(kMIso), Color{0.07f, 0.075f, 0.09f}, 10);
+                ui.frame(rf(kMIso), line, 1.5f, 10);
+                ui.text(L"ISO", rf(float(kMIso.left), float(kMIso.top) + 6, float(kMIso.right), float(kMIso.top) + 34), Font::Button, colors::text, Align::Center);
+                ui.text(L"pistes", rf(float(kMIso.left), float(kMIso.top) + 34, float(kMIso.right), float(kMIso.top) + 56), Font::Mono, colors::dim, Align::Center);
+                ui.textBlock(L"Chaque fichier ISO garde le son d'origine de sa caméra, sans mixage. Réglage : écran Sorties.",
+                             rf(float(kMIso.left) + 12, float(kMIso.top) + 70, float(kMIso.right) - 10, float(kMIso.bottom) - 10), Font::Small, colors::dim);
+                if (mixer.limiterDb < -0.5f) ui.text(wfmt(L"limiteur %.1f dB", mixer.limiterDb), rf(30, 1058, 330, 1068), Font::Small, amber);
+
+                ui.fill(rf(kMIntercom), Color{0.05f, 0.09f, 0.06f}, 10);
+                ui.frame(rf(kMIntercom), Color{0.15f, 0.40f, 0.22f}, 1.5f, 10);
+                label(L"INTERCOM — BUS ISOLÉ", float(kMIntercom.left) + 18, float(kMIntercom.top) - 26);
+                ui.text(L"🔒  Jamais routable vers PROGRAM", rf(float(kMIntercom.left) + 18, float(kMIntercom.top) + 10, float(kMIntercom.right), float(kMIntercom.top) + 48), Font::Button, colors::text);
+                ui.textBlock(L"Micro régie → cadreurs ; push-to-talk des cadreurs → casque régie. Ce bus n'existe pas dans le mélange : il arrive avec l'intercom de Zu Camera.",
+                             rf(float(kMIntercom.left) + 18, float(kMIntercom.top) + 50, float(kMIntercom.right) - 18, float(kMIntercom.bottom) - 6), Font::Body, colors::dim);
+                ui.fill(rf(kMPcInfo), Color{0.07f, 0.075f, 0.09f}, 10);
+                ui.frame(rf(kMPcInfo), line, 1.5f, 10);
+                ui.text(L"Casque : " + (mixer.casqueName.empty() ? std::wstring(L"aucune sortie") : mixer.casqueName), rf(float(kMPcInfo.left) + 18, float(kMPcInfo.top) + 10, float(kMPcInfo.right), float(kMPcInfo.top) + 40), Font::Body, colors::text);
+                ui.text(L"Micro PC : " + (mixer.micName.empty() ? std::wstring(L"aucun") : mixer.micName), rf(float(kMPcInfo.left) + 18, float(kMPcInfo.top) + 42, float(kMPcInfo.right), float(kMPcInfo.top) + 72), Font::Body, colors::text);
+                ui.text(mixer.pcName.empty() ? L"Son du PC : indisponible (Windows 10 2004 ou plus récent requis)" : L"PC SON : tout le son de Windows sauf Zu (pas d'écho du casque)",
+                        rf(float(kMPcInfo.left) + 18, float(kMPcInfo.top) + 74, float(kMPcInfo.right), float(kMPcInfo.top) + 104), Font::Body, colors::dim);
+                ui.text(L"Double-clic : remet un fader à 0 dB · glisser pour régler · M coupe · S écoute seule au casque (PFL)",
+                        rf(float(kMPcInfo.left) + 18, float(kMPcInfo.top) + 104, float(kMPcInfo.right), float(kMPcInfo.bottom) - 4), Font::Small, colors::dim);
+
+                // ---- détail de la voie
+                card(kMDet);
+                label(L"DÉTAIL CANAL", 1490, 96);
+                if (sel) {
+                    ui.text(sel->label + (sel->camera ? L"" : L" — " + (sel->id == "MICRO" ? mixer.micName : sel->kind)), rf(1490, 114, 1890, 156), Font::Large, colors::text);
+                    if (sel->rate) ui.text(wfmt(L"%d Hz · %d canal", sel->rate, sel->channels) + (sel->channels > 1 ? L"aux" : L""), rf(1700, 90, 1890, 114), Font::Mono, colors::dim, Align::Right);
+                    const wchar_t* names[3] = {L"Gain", L"Décalage A/V", L"Panoramique"};
+                    const float tv[3] = {(sel->s.gain + 20) / 40, float(sel->s.delayMs) / 500, (sel->s.pan + 1) / 2};
+                    const std::wstring vals[3] = {wfmt(L"%+.1f dB", sel->s.gain), std::to_wstring(sel->s.delayMs) + L" ms",
+                                                  std::fabs(sel->s.pan) < 0.01f ? std::wstring(L"C") : wfmt(sel->s.pan < 0 ? L"G %.0f" : L"D %.0f", std::fabs(sel->s.pan) * 100)};
+                    for (int k = 0; k < 3; ++k) {
+                        const RECT r = mixSlider(k);
+                        const float cy = float(r.top + r.bottom) / 2;
+                        ui.text(names[k], rf(float(r.left), float(r.top), kMSlX0 - 10, float(r.bottom)), Font::Body, colors::text);
+                        ui.fill(rf(kMSlX0, cy - 3, kMSlX1, cy + 3), Color{0.03f, 0.035f, 0.04f}, 3);
+                        const float kx = kMSlX0 + tv[k] * (kMSlX1 - kMSlX0);
+                        ui.fill(rf(kx - 10, cy - 10, kx + 10, cy + 10), Color{0.85f, 0.87f, 0.9f}, 10);
+                        ui.text(vals[k], rf(kMSlX1 + 6, float(r.top), float(r.right), float(r.bottom)), Font::Mono, colors::text, Align::Right);
+                    }
+                    auto check = [&](const RECT& r, const wchar_t* t, bool on) {
+                        const RECT b{r.left, r.top + 4, r.left + 24, r.top + 28};
+                        ui.fill(rf(b), on ? blue : ui_colors::field, 5);
+                        ui.frame(rf(b), on ? blue : line, 1.5f, 5);
+                        if (on) ui.text(L"✓", rf(b), Font::Small, colors::text, Align::Center);
+                        ui.text(t, rf(float(r.left) + 34, float(r.top), float(r.right), float(r.bottom)), Font::Body, colors::text);
+                    };
+                    check(kMHpf, L"Passe-haut 80 Hz", sel->s.hpf);
+                    check(kMGate, L"Noise gate", sel->s.gate);
+                    label(L"ÉGALISEUR 4 BANDES", 1490, 348);
+                    ui.fill(rf(kMEq), Color{0.03f, 0.035f, 0.04f}, 8);
+                    ui.frame(rf(kMEq), line, 1.f, 8);
+                    for (double f : {200.0, 1000.0, 5000.0}) ui.fill(rf(eqX(f), float(kMEq.top), eqX(f) + 1, float(kMEq.bottom)), Color{0.12f, 0.13f, 0.15f});
+                    ui.fill(rf(float(kMEq.left), eqY(0), float(kMEq.right), eqY(0) + 1), Color{0.12f, 0.13f, 0.15f});
+                    const Biquad bq[4] = {Biquad::lowShelf(kEqFreq[0], sel->s.eq[0]), Biquad::peak(kEqFreq[1], 1, sel->s.eq[1]), Biquad::peak(kEqFreq[2], 1, sel->s.eq[2]),
+                                          Biquad::highShelf(kEqFreq[3], sel->s.eq[3])};
+                    const Biquad hp = Biquad::highPass(80, 0.707);
+                    float px = 0, py = 0;
+                    for (int s = 0; s <= 80; ++s) {
+                        const double f = 20 * std::pow(1000.0, s / 80.0);
+                        double db = 0;
+                        for (auto& b : bq) db += b.magDb(f);
+                        if (sel->s.hpf) db += hp.magDb(f);
+                        const float x = eqX(f), y = std::clamp(eqY(db), float(kMEq.top) + 2, float(kMEq.bottom) - 2);
+                        if (s) ui.line(rf(px, py, x, y), blue, 2.5f);
+                        px = x;
+                        py = y;
+                    }
+                    for (int b = 0; b < 4; ++b) ui.fill(rf(eqX(kEqFreq[b]) - 7, eqY(sel->s.eq[b]) - 7, eqX(kEqFreq[b]) + 7, eqY(sel->s.eq[b]) + 7), colors::text, 7);
+                    int lx = 0;
+                    for (const wchar_t* t : {L"20", L"200", L"1k", L"5k", L"20k"}) {
+                        const double f[5] = {20, 200, 1000, 5000, 20000};
+                        const float x = std::clamp(eqX(f[lx]) + 4, float(kMEq.left) + 4, float(kMEq.right) - 40);
+                        ui.text(t, rf(x, float(kMEq.bottom) - 24, x + 40, float(kMEq.bottom) - 2), Font::Mono, colors::dim);
+                        ++lx;
+                    }
+                    ui.text(wfmt(L"%+.1f", sel->s.eq[0]) + L" · " + wfmt(L"%+.1f", sel->s.eq[1]) + L" · " + wfmt(L"%+.1f", sel->s.eq[2]) + L" · " + wfmt(L"%+.1f dB", sel->s.eq[3]),
+                            rf(1490, 560, 1890, 584), Font::Mono, colors::dim, Align::Right);
+                    label(L"COMPRESSEUR", 1490, 584, 200);
+                    const std::wstring cv[4] = {sel->s.compThr >= 0 ? std::wstring(L"coupé") : wfmt(L"%.0f dB", sel->s.compThr), wfmt(L"%.0f:1", sel->s.compRatio),
+                                                wfmt(L"%.0f ms", sel->s.compAtk), wfmt(L"%.0f ms", sel->s.compRel)};
+                    for (int k = 0; k < 4; ++k) field(mixComp(k), cv[k], false, Font::Mono);
+                    ui.text(L"Réduction", rf(1490, 660, 1600, 690), Font::Body, colors::text);
+                    ui.fill(rf(1610, 670, 1820, 680), Color{0.03f, 0.035f, 0.04f}, 5);
+                    if (sel->grDb > 0.1f) ui.fill(rf(1820 - std::min(210.f, sel->grDb * 10), 670, 1820, 680), amber, 5);
+                    ui.text(wfmt(L"-%.1f", sel->grDb), rf(1826, 660, 1890, 690), Font::Mono, colors::text, Align::Right);
+                    label(L"ROUTAGE", 1490, 708);
+                    check(kMRoutePgm, L"PROGRAM", sel->s.toPgm);
+                    check(kMRouteCasque, L"Casque", sel->s.toCasque);
+                    ui.text(sel->camera ? L"ISO : son d'origine de la caméra, toujours enregistré" : L"ISO : réservé aux caméras", rf(1490, 772, 1890, 800), Font::Small, colors::dim);
+                    ui.text(L"Intercom : interdit", rf(1490, 804, 1890, 832), Font::Small, colors::dim);
+                    ui.text(L"Entrée : " + dbText(sel->inDb) + L" dBFS · sortie : " + dbText(sel->meterDb) + L" dBFS", rf(1490, 850, 1890, 880), Font::Mono, colors::dim);
+                    if (sel->id == "PC") ui.textBlock(L"Le son du PC n'est pas envoyé au casque par défaut : sinon on s'entendrait en double.", rf(1490, 890, 1890, 960), Font::Small, colors::dim);
+                    button(kMReset, L"Remettre la voie à zéro", btn, colors::text);
+                } else {
+                    ui.text(L"Choisissez une voie.", rf(1490, 120, 1890, 160), Font::Body, colors::dim);
+                }
+                ui.end();
+                ++chromeCount;
+            }
+            gpu.ctx->CopyResource(uiTex.Get(), chromeTex.Get());
+            {
+                ComPtr<ID3D11Texture2D> back;
+                swap->GetBuffer(0, IID_PPV_ARGS(&back));
+                gpu.ctx->CopyResource(back.Get(), uiTex.Get());
+                swap->Present(1, 0);
+            }
+            if (n) { pgmId = cams[size_t(std::clamp(pgm, 0, n - 1))].id; pvwId = cams[size_t(std::clamp(pvw, 0, n - 1))].id; }
+            mark(7);
+            gStage = 8;
+            perSecond();
+            continue;
+        }
+
         if (outView) {   // ================================================ SORTIES : DIFFUSION & ENREGISTREMENT (maquette 08)
             ensureDests();
             if (gFrameNo % 90 == 1 || history.empty()) scanHistory();
@@ -3200,6 +3588,7 @@ int main(int argc, char** argv) {
             // --- audio
             card(kPAudio);
             label(L"AUDIO", 22, 898);
+            ui.text(L"Mélangeur ›", rf(kPMixBtn), Font::Small, blue);
             button(kAfv, cfg.afv ? L"AFV ●" : L"AFV ○", cfg.afv ? blueDeep : btn, colors::text, Font::Button, cfg.afv ? blue : line);
             button(kPfl, soloIdx >= 0 ? L"PFL " + cams[size_t(soloIdx)].name : L"PFL casque", soloIdx >= 0 ? greenDeep : btn,
                    colors::text, Font::Small, soloIdx >= 0 ? green : line);
@@ -3208,7 +3597,7 @@ int main(int argc, char** argv) {
                 const auto& c = cams[size_t(i)];
                 if (!c.main) continue;
                 const RECT r = stripRect(strip++);
-                const bool src = i == audioIdx, muted = mutedSrc[c.name];
+                const bool muted = mixCh(c.name).s.mute, src = cfg.afv ? i == pgm : !muted;
                 ui.fill(rf(r), src ? Color{0.10f, 0.12f, 0.17f} : Color{0.07f, 0.075f, 0.09f}, 8);
                 ui.frame(rf(r), src ? blue : line, 1.5f, 8);
                 ui.text(c.name, rf(float(r.left) + 8, float(r.top) + 2, float(r.right) - 4, float(r.top) + 26), Font::Label, colors::text);
@@ -3226,7 +3615,7 @@ int main(int argc, char** argv) {
             meterV(float(kMaster.left) + 24, float(kMaster.top) + 30, float(kMaster.bottom) - 6, masterDb);
             ui.text(dbText(masterDb), rf(float(kMaster.left) + 36, float(kMaster.top) + 30, float(kMaster.right) - 6, float(kMaster.top) + 56), Font::Mono, colors::dim, Align::Right);
             const RECT mm{kMaster.left + 48, kMaster.bottom - 32, kMaster.right - 8, kMaster.bottom - 4};
-            button(mm, monitor.muted ? L"écoute ✕" : L"écoute", monitor.muted ? white : btn, monitor.muted ? colors::black : colors::text, Font::Small);
+            button(mm, mixer.casque.mute ? L"écoute ✕" : L"écoute", mixer.casque.mute ? white : btn, mixer.casque.mute ? colors::black : colors::text, Font::Small);
             ui.text(cfg.afv ? L"Le son suit la source à l'antenne (AFV)." : L"Son fixe : " + cfg.audioFixed + L" (clic sur une tranche pour changer)",
                     rf(1180, 898, 1780, 924), Font::Small, colors::dim, Align::Right);
 
@@ -3271,6 +3660,7 @@ int main(int argc, char** argv) {
 
             card(RECT{1288, 520, 1900, 730});
             label(L"SON", 1310, 532);
+            ui.text(L"Ouvrir le mélangeur ›", rf(kSMixBtn), Font::Small, blue, Align::Right);
             ui.text(L"Source du son", rf(1310, 554, 1878, 582), Font::Small, colors::dim);
             ui.fill(rf(kSAudioSrc), ui_colors::field, 8);
             ui.frame(rf(kSAudioSrc), line, 1.5f, 8);
@@ -3281,7 +3671,7 @@ int main(int argc, char** argv) {
             const float v = std::clamp((masterDb + 60.f) / 60.f, 0.f, 1.f);
             if (v > 0) ui.fill(rf(1410, 664, 1410 + 350 * v, 676), masterDb > -6 ? red : masterDb > -18 ? amber : green, 6);
             ui.text(dbText(masterDb) + L" dB", rf(1760, 650, 1878, 690), Font::Mono, colors::text, Align::Right);
-            ui.text(monitor.muted ? L"écoute coupée" : widen(monitor.status()), rf(1310, 688, 1878, 716), Font::Small, colors::dim);
+            ui.text(mixer.casque.mute ? L"écoute coupée" : mixer.status, rf(1310, 688, 1878, 716), Font::Small, colors::dim);
 
             if (rec.active()) {
                 ui.fill(rf(kSRec), redDeep, 14);
@@ -3357,6 +3747,7 @@ int main(int argc, char** argv) {
     std::printf("Arrêt...\n");
     for (size_t i = 0; i < live.size(); ++i) stopDest(i);
     stopIsos();
+    if (!cfg.path.empty()) cfg.mixLines = mixer.save();
     if (!home) {   // fermeture propre : vignette, réglages, plus de session « interrompue »
         rec.stop();
         saveThumb();

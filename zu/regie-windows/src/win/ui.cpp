@@ -68,6 +68,8 @@ void Ui::frame(D2D1_RECT_F r, Color c, float width, float radius) {
     else rt_->DrawRectangle(r, brush(c), width);
 }
 
+void Ui::line(D2D1_RECT_F r, Color c, float width) { rt_->DrawLine(D2D1::Point2F(r.left, r.top), D2D1::Point2F(r.right, r.bottom), brush(c), width); }
+
 void Ui::text(const std::wstring& s, D2D1_RECT_F r, Font f, Color c, Align a) {
     auto* fmt = format(f);
     fmt->SetTextAlignment(a == Align::Left ? DWRITE_TEXT_ALIGNMENT_LEADING

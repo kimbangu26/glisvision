@@ -38,6 +38,7 @@ public:
 
     void fill(D2D1_RECT_F r, Color c, float radius = 0);
     void frame(D2D1_RECT_F r, Color c, float width, float radius = 0);
+    void line(D2D1_RECT_F r, Color c, float width);   // segment (left,top) -> (right,bottom)
     void text(const std::wstring& s, D2D1_RECT_F r, Font f, Color c, Align a = Align::Left);
     void dot(float x, float y, float radius, Color c);
     float measure(const std::wstring& s, Font f);   // largeur du texte en pixels

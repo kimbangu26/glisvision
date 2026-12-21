@@ -177,6 +177,7 @@ void AudioMonitor::decodeFrame(const uint8_t* f, size_t n) {
             for (DWORD k = 0; k < len / 2; ++k) pk = std::max(pk, std::abs(int(sm[k])));
             peak_ = std::max(peak_, float(pk) / 32768.f);
             if (!muted && playback) play(d, len);
+            if (onPcm) onPcm(reinterpret_cast<const int16_t*>(d), len / 2 / size_t(channels_), rate_, channels_);
             pcm->Unlock();
         }
         if (provides) out.pSample->Release();

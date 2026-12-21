@@ -363,7 +363,7 @@ L'écran est organisé comme une vraie régie de télévision.
 | Projets, modèles de production, reprise après coupure, capacités détectées | ✅ v0.3.1 |
 | Sources & appairage (07) : code à 6 chiffres, QR, demande de connexion, nom, réglages poussés au téléphone, secours si perte à l'antenne | ✅ v0.3.2 · Zu Camera 0.3.0 |
 | Sorties & diffusion (08) : direct RTMP / RTMPS (YouTube, Facebook) et SRT, une seule compression partagée, reconnexion automatique par destination, clés chiffrées (DPAPI), enregistrement PROGRAM + ISO par caméra, historique | ✅ v0.3.3 |
-| Mélangeur audio complet, vumètres, LUFS | à faire |
+| Mélangeur audio (06) : toutes les caméras + micro du PC + son du PC, faders, M/S (PFL), gain, passe-haut, gate, égaliseur 4 bandes, compresseur, panoramique, décalage A/V, routage, Console fixe / AFV, limiteur, LUFS M/S/I, AAC stéréo vers enregistrement et direct | ✅ v0.3.4 |
 | Scènes, couches, PiP, éditeur | à faire |
 | Titres animés, données rapides | à faire |
 | Sources, QR, appairage, rôles | à faire |

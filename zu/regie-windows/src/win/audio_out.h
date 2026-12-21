@@ -8,6 +8,7 @@
 #include <wrl/client.h>
 
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -25,6 +26,7 @@ public:
     void stop();
     bool muted = false;
     bool playback = true;   // false : décodage seul, pour le vumètre (aucune sortie audio ouverte)
+    std::function<void(const int16_t*, size_t frames, int rate, int channels)> onPcm;   // PCM décodé (mélangeur)
     // Crête (0..1) des échantillons décodés depuis le dernier appel ; -1 si rien n'a été décodé.
     float takePeak() { const float p = peak_; peak_ = -1; return p; }
     const std::string& status() const { return status_; }
