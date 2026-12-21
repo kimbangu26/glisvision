@@ -39,6 +39,7 @@
 #include "live.h"
 #include "mixer.h"
 #include "qr.h"
+#include "remote.h"
 #include "sources.h"
 #include "replay.h"
 #include "ui.h"
@@ -901,7 +902,7 @@ HWND createWindow() {
     RegisterClassW(&wc);
     RECT r{0, 0, W * 2 / 3, H * 2 / 3};
     AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
-    return CreateWindowExW(WS_EX_ACCEPTFILES, L"ZuRegie", L"Zu Régie v0.3.11", WS_OVERLAPPEDWINDOW | WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT,
+    return CreateWindowExW(WS_EX_ACCEPTFILES, L"ZuRegie", L"Zu Régie v0.3.12", WS_OVERLAPPEDWINDOW | WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT,
                            r.right - r.left, r.bottom - r.top, nullptr, nullptr, wc.hInstance, nullptr);
 }
 
@@ -1463,6 +1464,8 @@ const RECT kGPerm{342, 84, 1390, 664};
 float permColX(int c) { return 770.f + float(c) * 150.f; }
 RECT permCell(int r, int c) { const int x = int(permColX(c)); return RECT{x - 70, 186 + r * 44, x + 70, 226 + r * 44}; }
 const RECT kGDev{342, 676, 1390, 1068};
+// Réglages → Réseau : écrans distants (maquettes 14 / 15)
+const RECT kGRCodes{1150, 800, 1372, 840}, kGRMsg{360, 980, 1110, 1024}, kGRSend{1120, 980, 1240, 1024}, kGRClear{1250, 980, 1372, 1024};
 RECT devRow(int i, int top) { return RECT{360, top + i * 56, 1372, top + 48 + i * 56}; }
 RECT devRole(const RECT& r) { return RECT{r.left + 270, r.top + 6, r.left + 430, r.bottom - 6}; }
 RECT devRevoke(const RECT& r) { return RECT{r.right - 150, r.top + 6, r.right, r.bottom - 6}; }
@@ -1599,7 +1602,7 @@ int main(int argc, char** argv) {
 
     GpuContext gpu;
     if (!gpu.init(opt.adapter)) return fatal(L"Aucun GPU Direct3D 11 avec décodage vidéo.");
-    std::printf("Zu Régie v0.3.11 — GPU : %s\n", gpu.adapterName.c_str());
+    std::printf("Zu Régie v0.3.12 — GPU : %s\n", gpu.adapterName.c_str());
     Compositor comp;
     if (!comp.init(gpu, W, H)) return fatal(L"Initialisation du compositeur impossible.");
     auto uiTex = comp.createBgra(), mixA = comp.createBgra(), mixB = comp.createBgra(), titleTex = comp.createBgra(),
@@ -2141,6 +2144,31 @@ int main(int argc, char** argv) {
         cfg.save();
         say(std::to_wstring(rows.size()) + L" titres importés");
     };
+    // ------------------------------------------------ écrans distants : MONITOR & TÉLÉCOMMANDE (maquettes 14 / 15)
+    RemoteServer remote;
+    auto newRemoteCodes = [&] {
+        std::random_device rd;
+        auto six = [&] { char b[8]; std::snprintf(b, sizeof b, "%06u", unsigned(rd() % 1000000)); return std::string(b); };
+        std::string a = six(), o = six();
+        while (o == a) o = six();
+        remote.setCode(1, a);   // Assistant : Télécommande
+        remote.setCode(3, o);   // Observateur : Monitor
+    };
+    newRemoteCodes();
+    if (remote.start(7480)) std::printf("[écrans distants] page web sur TCP 7480\n");
+    else std::printf("[écrans distants] port TCP 7480 indisponible\n");
+    std::wstring remoteMsg, remoteMsgEdit;
+    bool remoteMsgFocus = false;
+    auto remoteStateAt = std::chrono::steady_clock::now();
+    float remotePeak = -90;
+    struct RemoteFeed {
+        ComPtr<ID3D11Texture2D> small, stage;
+        bool pending = false;
+        std::chrono::steady_clock::time_point at;
+    };
+    std::map<std::string, RemoteFeed> remoteFeeds;
+    std::set<std::string> remoteSeen;   // clients déjà annoncés dans le journal
+    QrCode remoteQr = qrEncode("http://" + localIp() + ":7480/");
     // ------------------------------------------------ scènes composées & éditeur de scène (maquette 04)
     bool viewDirty = true;           // éditeur / supervision : redessiner le décor à la prochaine image
     bool edView = false;
@@ -2935,6 +2963,103 @@ int main(int argc, char** argv) {
             pgmFrames[size_t(i)] = tileFrames[size_t(i)] = f;
             static_cast<CompoSource*>(cams[size_t(i)].main)->push(f);
         }
+        // --- écrans distants (maquettes 14 / 15) : commandes reçues, vérifiées selon le rôle et la matrice des permissions
+        for (auto& c : remote.takeCommands()) {
+            if (c.role < 0 || c.role >= kRoleCount) continue;
+            // rangées de kPermNames : 1 commuter, 2 titres, 3 médias, 4 audio, 5 REC, 6 direct ; REC et direct demandent « Oui »
+            auto allowed = [&](int row) { return prefs.perm[row][c.role] >= (row == 5 || row == 6 ? 2 : 1); };
+            const std::wstring arg = widen(c.arg);
+            bool ok = true;
+            if (c.action == "source") {
+                const int i = indexByName(arg);
+                const bool med = i >= 0 && cams[size_t(i)].media && !cams[size_t(i)].compo;
+                if (i < 0 || !allowed(med ? 3 : 1)) ok = false;
+                else if (cfg.pro) pvw = i;
+                else if (i != pgm && !tr.active()) startTransition(i, cfg.trans, cfg.autoMs);
+            } else if (c.action == "cut" || c.action == "auto") {
+                if (!allowed(1) || !cfg.pro || tr.active()) ok = false;
+                else if (c.action == "cut") cut();
+                else autoPvw();
+            } else if (c.action == "titre") {
+                const size_t k = size_t(std::atoi(c.arg.c_str()));
+                if (!allowed(2) || k >= cfg.titles.size()) ok = false;
+                else if (titleOn && cfg.titleName == cfg.titles[k].name) setTitle(false);
+                else {
+                    cfg.titleName = cfg.titles[k].name;
+                    cfg.titleRole = cfg.titles[k].role;
+                    titleDirty = true;
+                    titleOn = false;
+                    titleA = 0;
+                    setTitle(true);
+                }
+            } else if (c.action == "logo") {
+                if (!allowed(2)) ok = false; else logoOn = !logoOn;
+            } else if (c.action == "muet") {
+                const int i = indexByName(arg);
+                if (!allowed(4) || i < 0 || cams[size_t(i)].media) ok = false;
+                else { auto& m = mixCh(arg).s; m.mute = !m.mute; }
+            } else if (c.action == "rec") {
+                if (!allowed(5)) ok = false; else toggleRec();
+            } else if (c.action == "direct") {
+                if (!allowed(6)) ok = false;
+                else if (liveCount()) stopLive();
+                else startLive();
+            } else if (c.action == "noir") {
+                if (!allowed(1)) ok = false; else ftb = !ftb;
+            } else ok = false;
+            logEvent(L"Écran distant " + std::wstring(kRoleNames[c.role]) + L" (" + widen(c.ip) + L") : " + widen(c.action) + (arg.empty() ? L"" : L" " + arg) +
+                     (ok ? L"" : L" — refusé"), !ok);
+        }
+        if (remote.running() && stageT - remoteStateAt > std::chrono::milliseconds(250)) {   // état publié 4 fois par seconde
+            remoteStateAt = stageT;
+            for (auto& cl : remote.clients()) {
+                const std::string k = cl.ip + "#" + std::to_string(cl.role);
+                if (remoteSeen.insert(k).second)
+                    logEvent(std::wstring(cl.role == 3 ? L"Monitor" : L"Télécommande") + L" connecté(e) : " + widen(cl.ip) + L" · " + kRoleNames[cl.role]);
+            }
+            auto js = [](const std::wstring& s) {
+                std::string o = "\"";
+                for (char ch : narrow(s)) {
+                    if (ch == '"' || ch == '\\') { o += '\\'; o += ch; }
+                    else if (uint8_t(ch) < 0x20) o += ' ';
+                    else o += ch;
+                }
+                return o + "\"";
+            };
+            auto num = [](double v) { char b[32]; std::snprintf(b, sizeof b, "%.1f", std::isfinite(v) ? v : -90.0); return std::string(b); };
+            remotePeak = std::max(std::max(mixer.pgmDb[0], mixer.pgmDb[1]), remotePeak - 0.5f);
+            const auto secsOf = [&](auto t0) { return long(std::chrono::duration_cast<std::chrono::seconds>(stageT - t0).count()); };
+            std::string j = "{\"projet\":" + js(cfg.project) + ",\"pro\":" + (cfg.pro ? "true" : "false");
+            j += ",\"pgm\":" + js(n ? cams[size_t(std::clamp(pgm, 0, n - 1))].name : L"");
+            j += ",\"pvw\":" + js(n && cfg.pro ? cams[size_t(std::clamp(pvw, 0, n - 1))].name : L"");
+            j += ",\"sources\":[";
+            for (int i = 0; i < n; ++i) {
+                const Camera& c = cams[size_t(i)];
+                if (c.replay) continue;
+                const auto lv = levels.find(c.id);
+                const MixerInput* mi = !c.media ? mixer.find(narrow(c.name)) : nullptr;
+                j += std::string(j.back() == '[' ? "" : ",") + "{\"n\":" + js(c.name) + ",\"k\":\"" + (c.compo ? "compo" : c.media ? "media" : "cam") + "\"";
+                j += ",\"a\":" + std::string(!c.media && c.main ? "true" : "false") + ",\"mute\":" + (mi && mi->s.mute ? "true" : "false");
+                j += ",\"db\":" + num(lv == levels.end() ? -90 : lv->second);
+                if (c.media && !c.compo) j += ",\"d\":" + js(c.video ? mmss(c.video->durationS()) : L"image");
+                j += "}";
+            }
+            j += "],\"titres\":[";
+            for (size_t k = 0; k < cfg.titles.size(); ++k) j += std::string(k ? "," : "") + "{\"n\":" + js(cfg.titles[k].name) + ",\"r\":" + js(cfg.titles[k].role) + "}";
+            j += "],\"titreOn\":" + std::string(titleOn ? "true" : "false") + ",\"titreNom\":" + js(cfg.titleName) + ",\"logoOn\":" + (logoOn ? "true" : "false");
+            j += ",\"ftb\":" + std::string(ftb ? "true" : "false") + ",\"trans\":" + js(kTransNames[std::clamp(cfg.trans, 0, int(kTransCount) - 1)]) + ",\"transMs\":" + std::to_string(cfg.autoMs);
+            j += ",\"rec\":" + std::to_string(rec.active() ? secsOf(rec.started) : -1L) + ",\"live\":" + std::to_string(liveCount() ? secsOf(liveStarted) : -1L);
+            j += ",\"audio\":{\"l\":" + num(mixer.pgmDb[0]) + ",\"r\":" + num(mixer.pgmDb[1]) + ",\"lufs\":" + num(mixer.loud.integrated) + ",\"mom\":" + num(mixer.loud.momentary) +
+                 ",\"crete\":" + num(remotePeak) + "}";
+            j += ",\"msg\":" + js(remoteMsg) + ",\"fw\":640,\"fh\":360,\"perms\":[";
+            for (int r = 0; r < kRoleCount; ++r) {
+                j += std::string(r ? "," : "") + "[";
+                for (int p = 0; p < kPermRows; ++p) j += std::string(p ? "," : "") + std::to_string(prefs.perm[p][r]);
+                j += "]";
+            }
+            j += "]}";
+            remote.setState(std::move(j));
+        }
         const bool proMode = cfg.pro;
         const auto tiles = proMode ? proTiles(n) : simpleTiles(n + 1);
         const int shown = std::min<int>(n, int(tiles.size()) - (proMode ? 0 : 1));
@@ -3102,6 +3227,14 @@ int main(int argc, char** argv) {
             return pairing.known;
         };
         auto settingsEvent = [&](const Ev& e) {
+            if (remoteMsgFocus && setSec == 3 && (e.type == Ev::Char || e.type == Ev::Key)) {   // saisie du message aux écrans distants
+                if (e.type == Ev::Key) { if (e.code == VK_ESCAPE) remoteMsgFocus = false; return; }
+                const wchar_t ch = wchar_t(e.code);
+                if (ch == 8) { if (!remoteMsgEdit.empty()) remoteMsgEdit.pop_back(); }
+                else if (ch == 13) { remoteMsg = remoteMsgEdit; remoteMsgFocus = false; if (!remoteMsg.empty()) logEvent(L"Message aux écrans : " + remoteMsg); }
+                else if (ch >= 32 && remoteMsgEdit.size() < 140) remoteMsgEdit += ch;
+                return;
+            }
             if (e.type == Ev::Key && e.code == VK_ESCAPE) { setView = false; chromeDirty = true; return; }
             if (e.type != Ev::Down) return;
             const int x = e.x, y = e.y;
@@ -3154,7 +3287,14 @@ int main(int argc, char** argv) {
                             return;
                         }
             }
-            if (setSec == 0 || setSec == 1 || setSec == 2 || setSec == 3 || setSec == 4) {
+            if (setSec == 3) {   // écrans distants : codes, message
+                if (inside(kGRCodes, x, y)) { newRemoteCodes(); remoteSeen.clear(); say(L"Nouveaux codes : les écrans distants doivent se reconnecter"); return; }
+                if (inside(kGRMsg, x, y)) { remoteMsgFocus = true; return; }
+                if (inside(kGRSend, x, y)) { remoteMsg = remoteMsgEdit; remoteMsgFocus = false; say(remoteMsg.empty() ? L"Message effacé" : L"Message envoyé aux écrans distants"); if (!remoteMsg.empty()) logEvent(L"Message aux écrans : " + remoteMsg); return; }
+                if (inside(kGRClear, x, y)) { remoteMsg.clear(); remoteMsgEdit.clear(); remoteMsgFocus = false; return; }
+                remoteMsgFocus = false;
+            }
+            if (setSec == 0 || setSec == 1 || setSec == 2 || setSec == 4) {
                 const auto devs = devices();
                 const int top = setSec == 1 ? 140 : 720, maxRows = setSec == 1 ? 15 : 6;
                 for (int i = 0; i < int(devs.size()) && i < maxRows; ++i) {
@@ -3259,11 +3399,41 @@ int main(int argc, char** argv) {
                         ui.text(v == 2 ? L"Oui" : v == 1 ? L"Limité" : L"—", rf(permCell(r, c)), Font::Button, v == 2 ? green : v == 1 ? amber : colors::dim, Align::Center);
                     }
                 }
-                ui.text(L"Aujourd'hui, seules les caméras (Cadreur) se connectent : les permissions serviront aux modes Télécommande et Monitor.",
+                ui.text(L"Les caméras (Cadreur) et les écrans distants Monitor / Télécommande (Réglages → Réseau) suivent ces permissions.",
                         rf(360, 628, 1372, 656), Font::Small, colors::dim);
+                if (setSec == 3) {   // ---- écrans distants : MONITOR & TÉLÉCOMMANDE
+                    card(kGDev);
+                    label(L"ÉCRANS DISTANTS · MONITOR & TÉLÉCOMMANDE", 360, 688, 700);
+                    const float m = 4.5f, q = 2, x0 = 360, y0 = 716;
+                    if (remoteQr.size) {
+                        const float side = (float(remoteQr.size) + 2 * q) * m;
+                        ui.fill(rf(x0, y0, x0 + side, y0 + side), Color{1, 1, 1, 1}, 4);
+                        for (int yy = 0; yy < remoteQr.size; ++yy)
+                            for (int xx = 0; xx < remoteQr.size; ++xx)
+                                if (remoteQr.at(xx, yy)) ui.fill(rf(x0 + (q + float(xx)) * m, y0 + (q + float(yy)) * m, x0 + (q + float(xx) + 1) * m, y0 + (q + float(yy) + 1) * m), Color{0, 0, 0, 1});
+                    }
+                    const float tx = 560;
+                    ui.text(L"Sur un téléphone, une tablette ou un PC du même réseau, ouvrez dans le navigateur :", rf(tx, 712, 1372, 740), Font::Small, colors::dim);
+                    ui.text(remote.running() ? L"http://" + widen(localIp()) + L":7480" : L"serveur arrêté (port TCP 7480 occupé ?)", rf(tx, 740, 1372, 786), Font::MonoBig, remote.running() ? colors::text : amber);
+                    auto codeTxt = [](const std::string& c) { return c.size() == 6 ? widen(c.substr(0, 3) + " " + c.substr(3)) : widen(c); };
+                    ui.text(L"Monitor (Observateur)", rf(tx, 800, 820, 840), Font::Body, colors::dim);
+                    ui.text(codeTxt(remote.code(3)), rf(820, 800, 1010, 840), Font::MonoBig, colors::text);
+                    ui.text(L"Télécommande (Assistant)", rf(tx, 846, 820, 886), Font::Body, colors::dim);
+                    ui.text(codeTxt(remote.code(1)), rf(820, 846, 1010, 886), Font::MonoBig, colors::text);
+                    button(kGRCodes, L"Nouveaux codes", btn, colors::text, Font::Body);
+                    std::wstring who;
+                    for (auto& cl : remote.clients()) who += (who.empty() ? L"" : L"  ·  ") + widen(cl.ip) + L" " + kRoleNames[cl.role];
+                    ui.text(who.empty() ? L"Aucun écran connecté." : L"Connectés : " + who, rf(tx, 892, 1372, 924), Font::Small, who.empty() ? colors::dim : green);
+                    ui.text(L"Message affiché sur les écrans distants" + std::wstring(remoteMsg.empty() ? L"" : L" (actuel : « " + remoteMsg + L" »)"), rf(360, 942, 1372, 974), Font::Small, colors::dim);
+                    field(kGRMsg, remoteMsgEdit, remoteMsgFocus);
+                    button(kGRSend, L"Envoyer", Color{0.2f, 0.45f, 0.95f}, colors::text, Font::Button, blue);
+                    button(kGRClear, L"Effacer", btn, colors::text);
+                    ui.text(L"Les commandes reçues suivent la matrice ci-dessus. Les codes changent à chaque lancement.", rf(360, 1030, 1372, 1060), Font::Small, colors::dim);
+                } else {
                 card(kGDev);
                 label(L"APPAREILS AUTORISÉS", 360, 688);
                 devList(720, 6);
+                }
             } else {
                 card(kGMain);
                 switch (setSec) {
@@ -3325,7 +3495,7 @@ int main(int argc, char** argv) {
                 }
                 case 9: {
                     label(L"À PROPOS & LICENCES", 360, 96);
-                    ui.text(L"Zu Régie v0.3.11", rf(360, 130, 1372, 180), Font::Large, colors::text);
+                    ui.text(L"Zu Régie v0.3.12", rf(360, 130, 1372, 180), Font::Large, colors::text);
                     ui.text(L"GLIS VISION · régie multicaméra : téléphones Android en SRT, PC Windows en régie.", rf(360, 180, 1372, 214), Font::Body, colors::dim);
                     const wchar_t* lic[][2] = {{L"Haivision SRT (libsrt 1.5.4, sans chiffrement)", L"MPL 2.0"}, {L"Microsoft Media Foundation, Direct3D 11, Direct2D, DirectWrite", L"composants de Windows"},
                                                {L"LLVM libc++ (Zig)", L"Apache 2.0 avec exception LLVM"}, {L"Code Zu (muxeur TS, mélangeur, QR, interface)", L"GLIS VISION"}};
@@ -3449,7 +3619,7 @@ int main(int argc, char** argv) {
                 ui.text(L"ZU", rf(38, 0, 120, 84), Font::Title, colors::text);
                 ui.text(L"Régie vidéo multicaméra", rf(124, 0, 700, 84), Font::Body, colors::dim);
                 if (std::chrono::steady_clock::now() < statusUntil) ui.text(status, rf(620, 0, 1240, 84), Font::Small, amber, Align::Center);
-                ui.text(L"v0.3.11 · " + hw.windows + L" · " + hw.host, rf(1100, 0, 1680, 84), Font::Mono, colors::dim, Align::Right);
+                ui.text(L"v0.3.12 · " + hw.windows + L" · " + hw.host, rf(1100, 0, 1680, 84), Font::Mono, colors::dim, Align::Right);
                 button(kHFr, L"FR", btn, colors::text);
                 button(kHGear, L"⚙", btn, colors::text, Font::Large);
                 ui.fill(rf(0, 84, W, 85), line);
@@ -4913,6 +5083,58 @@ int main(int argc, char** argv) {
         }
         if (repA > 0) quad.draw(repTex.Get(), comp.program(), RECT{0, 0, W, H}, repA);
         if (ftbA > 0) quad.draw(blackTex.Get(), comp.program(), RECT{0, 0, W, H}, ftbA);
+        if (remote.running()) {   // écrans distants : images 640×360 relues sans attendre le GPU (une image de retard)
+            const auto tn = std::chrono::steady_clock::now();
+            for (const auto& name : remote.wantedFeeds()) {
+                RemoteFeed& fd = remoteFeeds[name];
+                if (!fd.small) {
+                    D3D11_TEXTURE2D_DESC d{};
+                    d.Width = 640; d.Height = 360; d.MipLevels = d.ArraySize = 1;
+                    d.Format = DXGI_FORMAT_B8G8R8A8_UNORM; d.SampleDesc.Count = 1;
+                    d.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+                    gpu.device->CreateTexture2D(&d, nullptr, &fd.small);
+                    d.BindFlags = 0; d.Usage = D3D11_USAGE_STAGING; d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+                    gpu.device->CreateTexture2D(&d, nullptr, &fd.stage);
+                    if (!fd.small || !fd.stage) { fd.small.Reset(); continue; }
+                }
+                if (fd.pending) {
+                    D3D11_MAPPED_SUBRESOURCE m{};
+                    if (FAILED(gpu.ctx->Map(fd.stage.Get(), 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &m))) continue;
+                    remote.setFrame(name, static_cast<const uint8_t*>(m.pData), 640, 360, int(m.RowPitch));
+                    gpu.ctx->Unmap(fd.stage.Get(), 0);
+                    fd.pending = false;
+                }
+                const bool big = name == "pgm" || name == "pvw";
+                if (tn - fd.at < std::chrono::milliseconds(big ? 80 : 200)) continue;
+                fd.at = tn;
+                comp.clear(fd.small.Get());   // cible effacée : le dessin se mélange à ce qu'elle contient
+                bool drawn = false;
+                if (name == "pgm") {
+                    quad.draw(comp.program(), fd.small.Get(), RECT{0, 0, 640, 360}, 1.f);
+                    drawn = true;
+                } else {
+                    const int i = name == "pvw" ? (n ? std::clamp(pvw, 0, n - 1) : -1) : (name.size() > 1 && name[0] == 's' ? std::atoi(name.c_str() + 1) : -1);
+                    // index « sN » : rang dans la liste publiée (le lecteur de replay n'y figure pas)
+                    int idx = i;
+                    if (name[0] == 's' && i >= 0) {
+                        idx = -1;
+                        for (int q = 0, r = 0; q < n; ++q) {
+                            if (cams[size_t(q)].replay) continue;
+                            if (r++ == i) { idx = q; break; }
+                        }
+                    }
+                    const FramePtr f = idx >= 0 && idx < n ? (name == "pvw" ? pgmFrames[size_t(idx)] : tileFrames[size_t(idx)]) : nullptr;
+                    if (f) {
+                        if (!compoScratch) compoScratch = comp.createBgra();
+                        comp.clear(compoScratch.Get());
+                        comp.blit(*f, compoScratch.Get(), RECT{0, 0, W, H});
+                        quad.draw(compoScratch.Get(), fd.small.Get(), RECT{0, 0, 640, 360}, 1.f);
+                        drawn = true;
+                    }
+                }
+                if (drawn) { gpu.ctx->CopyResource(fd.stage.Get(), fd.small.Get()); fd.pending = true; }
+            }
+        }
         if (rec.encoding()) {
             ID3D11Texture2D* target = nv12Ring[size_t(ringPos)].Get();
             ringPos = (ringPos + 1) % int(nv12Ring.size());
@@ -5289,6 +5511,7 @@ int main(int argc, char** argv) {
                     }
                     comp.clear(mixA.Get());
                     if (pgmFrames[size_t(ci)]) comp.blit(*pgmFrames[size_t(ci)], mixA.Get(), RECT{0, 0, W, H});
+                    comp.clear(calTex.Get());
                     quad.draw(mixA.Get(), calTex.Get(), RECT{0, 0, 64, 36}, 1.f);
                     gpu.ctx->CopyResource(calStage[calRing].Get(), calTex.Get());
                     calStageT[calRing] = ct;
