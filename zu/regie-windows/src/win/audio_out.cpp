@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 namespace zu {
@@ -94,6 +95,7 @@ bool AudioMonitor::open(int rate, int channels) {
     }
     if (!outOk) { status_ = "écoute : sortie PCM indisponible"; return false; }
     dec_->ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0);
+    if (!playback) { status_ = "mesure"; return true; }
 
     // --- haut-parleurs par défaut (WASAPI partagé ; Windows convertit le format si besoin)
     ComPtr<IMMDeviceEnumerator> en;
@@ -170,7 +172,11 @@ void AudioMonitor::decodeFrame(const uint8_t* f, size_t n) {
             BYTE* d = nullptr;
             DWORD len = 0;
             pcm->Lock(&d, nullptr, &len);
-            if (!muted) play(d, len);
+            int pk = 0;
+            const int16_t* sm = reinterpret_cast<const int16_t*>(d);
+            for (DWORD k = 0; k < len / 2; ++k) pk = std::max(pk, std::abs(int(sm[k])));
+            peak_ = std::max(peak_, float(pk) / 32768.f);
+            if (!muted && playback) play(d, len);
             pcm->Unlock();
         }
         if (provides) out.pSample->Release();

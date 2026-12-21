@@ -24,6 +24,9 @@ public:
     void reset();
     void stop();
     bool muted = false;
+    bool playback = true;   // false : décodage seul, pour le vumètre (aucune sortie audio ouverte)
+    // Crête (0..1) des échantillons décodés depuis le dernier appel ; -1 si rien n'a été décodé.
+    float takePeak() { const float p = peak_; peak_ = -1; return p; }
     const std::string& status() const { return status_; }
 
 private:
@@ -38,6 +41,7 @@ private:
     int rate_ = 0, channels_ = 0;
     bool failed_ = false, primed_ = false;
     int64_t sampleTime_ = 0;
+    float peak_ = -1;
     std::string status_ = "écoute : en attente d'audio";
 };
 

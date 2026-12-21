@@ -24,7 +24,9 @@ constexpr Color amber{0.95f, 0.65f, 0.10f};
 constexpr Color black{0.f, 0.f, 0.f};
 }  // namespace colors
 
-enum class Font { Small, Normal, Large, Title };
+// Small 18, Normal 24 demi-gras, Large 32 gras, Title 44 gras, Label 15 gras (titres de section), Body 21,
+// Mono 19 et MonoBig 30 (compteurs, chiffres), Button 21 gras, Huge 60 gras (titres incrustés), Sub 40 (fonction incrustée).
+enum class Font { Small, Normal, Large, Title, Label, Body, Mono, MonoBig, Button, Huge, Sub, Count };
 enum class Align { Left, Center, Right };
 
 class Ui {
@@ -38,6 +40,7 @@ public:
     void frame(D2D1_RECT_F r, Color c, float width, float radius = 0);
     void text(const std::wstring& s, D2D1_RECT_F r, Font f, Color c, Align a = Align::Left);
     void dot(float x, float y, float radius, Color c);
+    float measure(const std::wstring& s, Font f);   // largeur du texte en pixels
 
 private:
     IDWriteTextFormat* format(Font f);
@@ -47,8 +50,8 @@ private:
     ComPtr<ID2D1RenderTarget> rt_;
     ComPtr<ID2D1SolidColorBrush> brush_;
     ComPtr<IDWriteFactory> dwrite_;
-    ComPtr<IDWriteTextFormat> fonts_[4];
-    ComPtr<IDWriteInlineObject> trimSigns_[4];
+    ComPtr<IDWriteTextFormat> fonts_[int(Font::Count)];
+    ComPtr<IDWriteInlineObject> trimSigns_[int(Font::Count)];
 };
 
 // Dessine une texture BGRA (avec opacité) dans un rectangle d'une autre texture BGRA, par un petit shader.
@@ -56,7 +59,8 @@ private:
 class Quad {
 public:
     bool init(GpuContext& gpu);
-    void draw(ID3D11Texture2D* src, ID3D11Texture2D* dst, RECT dstRect, float alpha);
+    // u0..v1 : partie de la source à copier (coordonnées 0..1), pour les volets et rognages.
+    void draw(ID3D11Texture2D* src, ID3D11Texture2D* dst, RECT dstRect, float alpha, float u0 = 0, float v0 = 0, float u1 = 1, float v1 = 1);
 
 private:
     ID3D11ShaderResourceView* srv(ID3D11Texture2D* t);

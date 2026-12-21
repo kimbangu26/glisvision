@@ -20,10 +20,15 @@ bool Ui::init(GpuContext& gpu, ID3D11Texture2D* target) {
     ZU_TRY(rt_->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, 1), &brush_));
     ZU_TRY(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
                                reinterpret_cast<IUnknown**>(dwrite_.GetAddressOf())));
-    const struct { float size; DWRITE_FONT_WEIGHT w; } spec[4] = {
-        {18.f, DWRITE_FONT_WEIGHT_NORMAL}, {24.f, DWRITE_FONT_WEIGHT_SEMI_BOLD}, {32.f, DWRITE_FONT_WEIGHT_BOLD}, {44.f, DWRITE_FONT_WEIGHT_BOLD}};
-    for (int i = 0; i < 4; ++i) {
-        ZU_TRY(dwrite_->CreateTextFormat(L"Segoe UI", nullptr, spec[i].w, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
+    const struct { const wchar_t* face; float size; DWRITE_FONT_WEIGHT w; } spec[int(Font::Count)] = {
+        {L"Segoe UI", 18.f, DWRITE_FONT_WEIGHT_NORMAL},   {L"Segoe UI", 24.f, DWRITE_FONT_WEIGHT_SEMI_BOLD},
+        {L"Segoe UI", 32.f, DWRITE_FONT_WEIGHT_BOLD},     {L"Segoe UI", 44.f, DWRITE_FONT_WEIGHT_BOLD},
+        {L"Segoe UI", 15.f, DWRITE_FONT_WEIGHT_BOLD},     {L"Segoe UI", 21.f, DWRITE_FONT_WEIGHT_NORMAL},
+        {L"Consolas", 19.f, DWRITE_FONT_WEIGHT_BOLD},     {L"Consolas", 30.f, DWRITE_FONT_WEIGHT_BOLD},
+        {L"Segoe UI", 21.f, DWRITE_FONT_WEIGHT_BOLD},     {L"Segoe UI", 80.f, DWRITE_FONT_WEIGHT_BOLD},
+        {L"Segoe UI", 50.f, DWRITE_FONT_WEIGHT_NORMAL}};
+    for (int i = 0; i < int(Font::Count); ++i) {
+        ZU_TRY(dwrite_->CreateTextFormat(spec[i].face, nullptr, spec[i].w, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
                                          spec[i].size, L"fr-FR", &fonts_[i]));
         fonts_[i]->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
         fonts_[i]->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
@@ -75,18 +80,26 @@ void Ui::dot(float x, float y, float radius, Color c) {
     rt_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(x, y), radius, radius), brush(c));
 }
 
+float Ui::measure(const std::wstring& s, Font f) {
+    ComPtr<IDWriteTextLayout> l;
+    if (FAILED(dwrite_->CreateTextLayout(s.c_str(), UINT32(s.size()), format(f), 10000.f, 200.f, &l))) return 0;
+    DWRITE_TEXT_METRICS m{};
+    l->GetMetrics(&m);
+    return m.widthIncludingTrailingWhitespace;
+}
+
 // ================================================================ Quad (shader de recopie avec opacité)
 
 namespace {
 const char kShader[] = R"(
-cbuffer P : register(b0) { float4 alpha; };
+cbuffer P : register(b0) { float4 alpha; float4 uvr; };
 Texture2D tex : register(t0);
 SamplerState smp : register(s0);
 struct V { float4 pos : SV_Position; float2 uv : TEXCOORD0; };
 V vs(uint id : SV_VertexID) {
     V o;
     float2 uv = float2(id & 1, id >> 1);
-    o.uv = uv;
+    o.uv = lerp(uvr.xy, uvr.zw, uv);
     o.pos = float4(uv.x * 2 - 1, 1 - uv.y * 2, 0, 1);
     return o;
 }
@@ -119,7 +132,7 @@ bool Quad::init(GpuContext& gpu) {
     ZU_TRY(gpu.device->CreateVertexShader(vsb->GetBufferPointer(), vsb->GetBufferSize(), nullptr, &vs_));
     ZU_TRY(gpu.device->CreatePixelShader(psb->GetBufferPointer(), psb->GetBufferSize(), nullptr, &ps_));
     D3D11_BUFFER_DESC bd{};
-    bd.ByteWidth = 16;
+    bd.ByteWidth = 32;
     bd.Usage = D3D11_USAGE_DEFAULT;
     bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
     ZU_TRY(gpu.device->CreateBuffer(&bd, nullptr, &cb_));
@@ -162,12 +175,12 @@ ID3D11RenderTargetView* Quad::rtv(ID3D11Texture2D* t) {
     return v.Get();
 }
 
-void Quad::draw(ID3D11Texture2D* src, ID3D11Texture2D* dst, RECT r, float alpha) {
+void Quad::draw(ID3D11Texture2D* src, ID3D11Texture2D* dst, RECT r, float alpha, float u0, float v0, float u1, float v1) {
     auto* s = srv(src);
     auto* d = rtv(dst);
     if (!s || !d || !vs_) return;
     auto* c = gpu_->ctx.Get();
-    const float a[4] = {alpha, 0, 0, 0};
+    const float a[8] = {alpha, 0, 0, 0, u0, v0, u1, v1};
     c->UpdateSubresource(cb_.Get(), 0, nullptr, a, 0, 0);
     D3D11_VIEWPORT vp{float(r.left), float(r.top), float(r.right - r.left), float(r.bottom - r.top), 0.f, 1.f};
     c->RSSetViewports(1, &vp);
@@ -179,6 +192,7 @@ void Quad::draw(ID3D11Texture2D* src, ID3D11Texture2D* dst, RECT r, float alpha)
     c->IASetInputLayout(nullptr);
     c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
     c->VSSetShader(vs_.Get(), nullptr, 0);
+    c->VSSetConstantBuffers(0, 1, cb_.GetAddressOf());
     c->PSSetShader(ps_.Get(), nullptr, 0);
     c->PSSetConstantBuffers(0, 1, cb_.GetAddressOf());
     c->PSSetShaderResources(0, 1, &s);
