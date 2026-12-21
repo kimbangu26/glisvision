@@ -374,6 +374,7 @@ L'écran est organisé comme une vraie régie de télévision.
 | Écrans distants : Monitor (14) et Télécommande (15) dans un navigateur (téléphone, tablette, PC) via http://<régie>:7480 — code par rôle (Observateur / Assistant), QR code, PROGRAM / PREVIEW / Multiview / caméras en direct, son PGM (LUFS), titres, logo, sources, médias, mute, fondu au noir, REC / direct selon la matrice des permissions, message de la régie | ✅ v0.3.12 |
 | Intercom navigateur : « Maintenir pour parler » sur les écrans distants (micro du téléphone → casque de la régie et autres écrans), « Parler à TOUS » / F9 sur la régie → écrans distants, nom de chaque intervenant, matrice « Intercom : parler », bus isolé (jamais dans PROGRAM) ; page aussi en HTTPS (certificat auto-signé de la régie) pour autoriser le micro | ✅ v0.3.13 |
 | Intercom des cadreurs : Zu Camera 0.3.1 avec « 🎧 Écoute » et « 🎙 PARLER » (maintenir), voix sur la liaison SRT existante, son de la caméra coupé dans PROGRAM pendant qu'on parle ; la régie, les écrans distants et les autres cadreurs s'entendent tous (chacun sauf soi-même) | ✅ v0.3.14 |
+| Zu plus simple : barre d'insertion (Caméra, Vidéo, Image, Musique, Titre, Plein écran) avec un filtre de fichier par type ; panneau « Réglages » du média (lecture, boucle, volume, antenne, retirer) ; sorties plein écran PROGRAM et Multiview sur un 2e écran ou sur celui-ci, F11 pour la régie ; nouvelle palette | ✅ v0.3.15 |
 | Scènes, couches, PiP, éditeur | à faire |
 | Titres animés, données rapides | à faire |
 | Sources, QR, appairage, rôles | à faire |

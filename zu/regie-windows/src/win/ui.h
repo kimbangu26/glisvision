@@ -14,8 +14,8 @@ namespace zu {
 struct Color { float r, g, b, a = 1.f; };
 
 namespace colors {
-constexpr Color bg{0.05f, 0.055f, 0.065f};
-constexpr Color panel{0.10f, 0.11f, 0.13f};
+constexpr Color bg{0.035f, 0.04f, 0.055f};
+constexpr Color panel{0.085f, 0.095f, 0.125f};
 constexpr Color panelHi{0.16f, 0.17f, 0.20f};
 constexpr Color text{0.92f, 0.93f, 0.95f};
 constexpr Color dim{0.60f, 0.63f, 0.68f};

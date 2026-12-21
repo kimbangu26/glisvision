@@ -40,6 +40,7 @@
 #include "mixer.h"
 #include "qr.h"
 #include "intercom.h"
+#include "output.h"
 #include "remote.h"
 #include "sources.h"
 #include "replay.h"
@@ -903,7 +904,7 @@ HWND createWindow() {
     RegisterClassW(&wc);
     RECT r{0, 0, W * 2 / 3, H * 2 / 3};
     AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
-    return CreateWindowExW(WS_EX_ACCEPTFILES, L"ZuRegie", L"Zu Régie v0.3.14", WS_OVERLAPPEDWINDOW | WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT,
+    return CreateWindowExW(WS_EX_ACCEPTFILES, L"ZuRegie", L"Zu Régie v0.3.15", WS_OVERLAPPEDWINDOW | WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT,
                            r.right - r.left, r.bottom - r.top, nullptr, nullptr, wc.hInstance, nullptr);
 }
 
@@ -953,12 +954,12 @@ double parseRtt(const std::string& t) {
 // D'après les maquettes « Zu Desktop — Windows » : 02 · Régie PRO et 03 · Régie SIMPLE.
 
 namespace ui_colors {
-constexpr Color card{0.085f, 0.09f, 0.105f};
-constexpr Color line{0.17f, 0.18f, 0.21f};
+constexpr Color card{0.075f, 0.085f, 0.11f};
+constexpr Color line{0.18f, 0.20f, 0.26f};
 constexpr Color field{0.045f, 0.05f, 0.06f};
-constexpr Color btn{0.12f, 0.13f, 0.155f};
-constexpr Color blue{0.20f, 0.44f, 1.0f};
-constexpr Color blueDeep{0.10f, 0.16f, 0.32f};
+constexpr Color btn{0.115f, 0.13f, 0.17f};
+constexpr Color blue{0.26f, 0.52f, 1.0f};
+constexpr Color blueDeep{0.09f, 0.17f, 0.36f};
 constexpr Color redDeep{0.25f, 0.06f, 0.07f};
 constexpr Color greenDeep{0.07f, 0.20f, 0.11f};
 constexpr Color green{0.20f, 0.80f, 0.40f};
@@ -1030,13 +1031,22 @@ const RECT kSAudioSrc{1310, 584, 1878, 632};
 const RECT kSRec{1288, 846, 1900, 940}, kSLive{1288, 956, 1900, 1036};
 std::vector<RECT> simpleTiles(int count) {   // count = sources + case « Ajouter »
     std::vector<RECT> v;
-    const int w = 198, h = 111;
-    for (int i = 0; i < std::min(count, 12); ++i) {
-        const int x = 24 + (i % 6) * (w + 10), y = 840 + (i / 6) * 121;
+    const int w = 170, h = 96;
+    for (int i = 0; i < std::min(count, 14); ++i) {
+        const int x = 24 + (i % 7) * (w + 8), y = 874 + (i / 7) * (h + 8);
         v.push_back(RECT{x, y, x + w, y + h});
     }
     return v;
 }
+// Barre d'insertion du mode Simple : Caméra, Vidéo, Image, Musique, Titre, Plein écran
+RECT simpleInsert(int k) { return RECT{24 + k * 207, 812, 24 + k * 207 + 199, 864}; }
+const RECT kPFull{1250, 538, 1396, 570};   // PRO : bouton « ⛶ Plein écran » à côté de « + Source »
+// Panneau « Réglages » d'un média (mode Simple, à la place de l'habillage)
+const RECT kAdjCard{1288, 104, 1900, 504}, kAdjClose{1846, 110, 1894, 150};
+const RECT kAdjBar{1310, 210, 1878, 230};
+const RECT kAdjStart{1310, 276, 1440, 330}, kAdjPlay{1452, 276, 1700, 330}, kAdjLoop{1712, 276, 1878, 330};
+const RECT kAdjVol{1420, 360, 1790, 384};
+const RECT kAdjAir{1310, 424, 1590, 484}, kAdjDel{1602, 424, 1878, 484};
 
 // ---------------------------------------------------------------- transitions
 
@@ -1603,7 +1613,7 @@ int main(int argc, char** argv) {
 
     GpuContext gpu;
     if (!gpu.init(opt.adapter)) return fatal(L"Aucun GPU Direct3D 11 avec décodage vidéo.");
-    std::printf("Zu Régie v0.3.14 — GPU : %s\n", gpu.adapterName.c_str());
+    std::printf("Zu Régie v0.3.15 — GPU : %s\n", gpu.adapterName.c_str());
     Compositor comp;
     if (!comp.init(gpu, W, H)) return fatal(L"Initialisation du compositeur impossible.");
     auto uiTex = comp.createBgra(), mixA = comp.createBgra(), mixB = comp.createBgra(), titleTex = comp.createBgra(),
@@ -2177,6 +2187,49 @@ int main(int argc, char** argv) {
     std::set<std::string> icHeard;   // qui parlait à l'image précédente (journal)
     std::vector<std::string> icTalkers;
     const RECT kTalkBtn{1190, 1022, 1470, 1064};
+    // ------------------------------------------------ plein écran : sorties PROGRAM / Multiview (2e écran ou celui-ci), régie en F11
+    OutputWindow outPgm, outMv;
+    ComPtr<ID3D11Texture2D> mvTex;
+    Ui mvUi;
+    bool fsMenu = false;
+    std::wstring adjPath;          // média ouvert dans le panneau « Réglages » (mode Simple)
+    bool adjConfirm = false, adjDrag = false;
+    auto addTyped = [&](int kind) {   // 0 vidéo, 1 image, 2 musique
+        static const wchar_t* const filt[3] = {
+            L"Vidéos (MP4, MOV, MKV…)\0*.mp4;*.mov;*.mkv;*.ts;*.m4v;*.avi;*.wmv\0Tous les fichiers\0*.*\0",
+            L"Images (PNG, JPG…)\0*.png;*.jpg;*.jpeg;*.bmp;*.gif\0Tous les fichiers\0*.*\0",
+            L"Musique et sons (MP3, WAV, M4A…)\0*.mp3;*.wav;*.m4a;*.aac;*.wma;*.flac\0Tous les fichiers\0*.*\0"};
+        static const wchar_t* const title[3] = {L"Ajouter une vidéo", L"Ajouter une image", L"Ajouter une musique"};
+        const std::wstring f = pickFile(hwnd, filt[kind], title[kind]);
+        if (f.empty()) return;
+        if (!addMediaFile(gpu, reg, f)) { say(L"Fichier illisible"); return; }
+        if (kind == 2) {   // une musique attend qu'on appuie sur Lecture
+            std::lock_guard<std::mutex> lk(reg.mu);
+            for (auto& c : reg.cams) if (c.path == f && c.video && c.video->audioOnly()) c.video->pause();
+        }
+        adjPath = f;
+        adjConfirm = false;
+        chromeDirty = true;
+        say(L"Ajouté : " + upper(f.substr(f.find_last_of(L"\/") + 1)) + L" — réglages à droite");
+    };
+    auto openOutput = [&](OutputWindow& o, OutputWindow::Content c, bool here) {
+        if (o.isOpen()) { o.close(); chromeDirty = true; return; }
+        const auto mons = listMonitors();
+        const int mine = monitorOfWindow(hwnd);
+        int target = mine;
+        if (!here) for (int i = 0; i < int(mons.size()); ++i) if (i != mine) { target = i; break; }
+        if (!o.open(gpu, target, c, W, H)) { say(L"Sortie plein écran impossible"); return; }
+        const std::wstring what = c == OutputWindow::Program ? L"PROGRAM" : L"Multiview";
+        if (target == mine) say(what + L" en plein écran — Échap ou double-clic pour revenir");
+        else { say(what + L" sur l'écran " + std::to_wstring(target + 1)); SetForegroundWindow(hwnd); }
+        logEvent(L"Sortie plein écran : " + what + L" → écran " + std::to_wstring(target + 1));
+        chromeDirty = true;
+    };
+    // menu « Plein écran » : position selon le mode (au-dessus de la barre d'insertion en Simple, sous le bouton en PRO)
+    auto fsMenuRect = [&](int k) {
+        const int x0 = cfg.pro ? 960 : 600, y0 = cfg.pro ? 578 : 512, x1 = cfg.pro ? 1518 : 1262;
+        return RECT{x0 + 10, y0 + 12 + k * 56, x1 - 10, y0 + 12 + k * 56 + 50};
+    };
     // ------------------------------------------------ scènes composées & éditeur de scène (maquette 04)
     bool viewDirty = true;           // éditeur / supervision : redessiner le décor à la prochaine image
     bool edView = false;
@@ -3116,6 +3169,10 @@ int main(int argc, char** argv) {
         }
         const bool proMode = cfg.pro;
         const auto tiles = proMode ? proTiles(n) : simpleTiles(n + 1);
+        int adjIdx = -1;
+        if (!adjPath.empty() && !proMode)
+            for (int i = 0; i < n; ++i) if (cams[size_t(i)].media && !cams[size_t(i)].compo && cams[size_t(i)].path == adjPath) { adjIdx = i; break; }
+        if (adjIdx < 0 && !adjPath.empty()) { adjPath.clear(); chromeDirty = true; }
         const int shown = std::min<int>(n, int(tiles.size()) - (proMode ? 0 : 1));
         const RECT addTile = proMode ? kPAddSource : tiles[size_t(std::min<int>(n, int(tiles.size()) - 1))];
         const int audioIdx = !n ? -1 : (cfg.afv ? pgm : std::max(0, indexByName(cfg.audioFixed) < 0 ? pgm : indexByName(cfg.audioFixed)));
@@ -3550,7 +3607,7 @@ int main(int argc, char** argv) {
                 }
                 case 9: {
                     label(L"À PROPOS & LICENCES", 360, 96);
-                    ui.text(L"Zu Régie v0.3.14", rf(360, 130, 1372, 180), Font::Large, colors::text);
+                    ui.text(L"Zu Régie v0.3.15", rf(360, 130, 1372, 180), Font::Large, colors::text);
                     ui.text(L"GLIS VISION · régie multicaméra : téléphones Android en SRT, PC Windows en régie.", rf(360, 180, 1372, 214), Font::Body, colors::dim);
                     const wchar_t* lic[][2] = {{L"Haivision SRT (libsrt 1.5.4, sans chiffrement)", L"MPL 2.0"}, {L"Microsoft Media Foundation, Direct3D 11, Direct2D, DirectWrite", L"composants de Windows"},
                                                {L"LLVM libc++ (Zig)", L"Apache 2.0 avec exception LLVM"}, {L"Code Zu (muxeur TS, mélangeur, QR, interface)", L"GLIS VISION"}};
@@ -3674,7 +3731,7 @@ int main(int argc, char** argv) {
                 ui.text(L"ZU", rf(38, 0, 120, 84), Font::Title, colors::text);
                 ui.text(L"Régie vidéo multicaméra", rf(124, 0, 700, 84), Font::Body, colors::dim);
                 if (std::chrono::steady_clock::now() < statusUntil) ui.text(status, rf(620, 0, 1240, 84), Font::Small, amber, Align::Center);
-                ui.text(L"v0.3.14 · " + hw.windows + L" · " + hw.host, rf(1100, 0, 1680, 84), Font::Mono, colors::dim, Align::Right);
+                ui.text(L"v0.3.15 · " + hw.windows + L" · " + hw.host, rf(1100, 0, 1680, 84), Font::Mono, colors::dim, Align::Right);
                 button(kHFr, L"FR", btn, colors::text);
                 button(kHGear, L"⚙", btn, colors::text, Font::Large);
                 ui.fill(rf(0, 84, W, 85), line);
@@ -3818,7 +3875,8 @@ int main(int argc, char** argv) {
         };
         if (!gEvents.empty()) chromeDirty = true;
         for (const Ev& e : std::exchange(gEvents, {})) {
-            if (e.type == Ev::Up) icMouse = false;
+            if (e.type == Ev::Up) { icMouse = false; adjDrag = false; }
+            if (e.type == Ev::Key && e.code == VK_F11) { toggleFullscreen(hwnd); continue; }
             if (setView) { settingsEvent(e); continue; }
             if (edView) {   // ------------------------------------------------ éditeur de scène & couches (maquette 04)
                 viewDirty = true;
@@ -4878,6 +4936,15 @@ int main(int argc, char** argv) {
                 const int prevFocus = focus;
                 focus = 0;
                 if (prevFocus) cfg.save();
+                if (fsMenu) {   // menu « Plein écran » ouvert : un clic choisit ou ferme
+                    fsMenu = false;
+                    chromeDirty = true;
+                    if (inside(fsMenuRect(0), x, y)) openOutput(outPgm, OutputWindow::Program, false);
+                    else if (inside(fsMenuRect(1), x, y)) openOutput(outMv, OutputWindow::Multiview, false);
+                    else if (inside(fsMenuRect(2), x, y)) openOutput(outPgm, OutputWindow::Program, true);
+                    else if (inside(fsMenuRect(3), x, y)) toggleFullscreen(hwnd);
+                    continue;
+                }
                 if (inside(kHomeBtn, x, y)) { goHome(); if (home) break; continue; }
                 if (inside(kSrcBtn, x, y)) { srcView = true; focus = 0; chromeDirty = true; continue; }
                 if (inside(kMedBtn, x, y)) { medView = true; focus = 0; chromeDirty = true; continue; }
@@ -4890,12 +4957,56 @@ int main(int argc, char** argv) {
                 if (inside(kModeSimple, x, y)) { cfg.pro = false; cfg.save(); continue; }
                 if (inside(kModePro, x, y)) { cfg.pro = true; cfg.save(); continue; }
                 if (inside(kProject, x, y)) { focus = 3; continue; }
+                if (proMode && inside(kPFull, x, y)) { fsMenu = true; continue; }
+                if (!proMode) {
+                    int ins = -1;
+                    for (int k = 0; k < 6; ++k) if (inside(simpleInsert(k), x, y)) ins = k;
+                    if (ins == 0) { srcView = true; focus = 0; chromeDirty = true; continue; }
+                    if (ins >= 1 && ins <= 3) { addTyped(ins == 1 ? 0 : ins == 2 ? 1 : 2); continue; }
+                    if (ins == 4) { titView = true; focus = 0; chromeDirty = true; titleDirty = true; continue; }
+                    if (ins == 5) { fsMenu = true; continue; }
+                    if (adjIdx >= 0 && inside(kAdjCard, x, y)) {
+                        const Camera& c = cams[size_t(adjIdx)];
+                        if (inside(kAdjClose, x, y)) { adjPath.clear(); chromeDirty = true; }
+                        else if (c.video && inside(grow(kAdjBar, 10), x, y))
+                            c.video->seek(std::clamp(double(x - kAdjBar.left) / double(kAdjBar.right - kAdjBar.left), 0.0, 1.0) * c.video->durationS());
+                        else if (c.video && inside(kAdjStart, x, y)) { c.video->seek(0); c.video->play(); }
+                        else if (c.video && inside(kAdjPlay, x, y)) { if (c.video->paused() || c.video->ended()) c.video->play(); else c.video->pause(); }
+                        else if (c.video && inside(kAdjLoop, x, y)) c.video->loop = !c.video->loop;
+                        else if (inside(grow(kAdjVol, 14), x, y)) {
+                            adjDrag = true;
+                            const float v = std::clamp(float(x - kAdjVol.left) / float(kAdjVol.right - kAdjVol.left), 0.f, 1.f);
+                            mixCh(c.name).s.fader = v <= 0.01f ? -60.f : -40.f + 50.f * v;
+                        } else if (inside(kAdjAir, x, y) && !(c.video && c.video->audioOnly())) { pickSource(adjIdx, false); }
+                        else if (inside(kAdjDel, x, y)) {
+                            if (!adjConfirm) adjConfirm = true;
+                            else if (!tr.active()) {
+                                if (c.video) c.video->pause();
+                                reg.remove(size_t(adjIdx));
+                                if (adjIdx == pgm) pgmId.clear();
+                                if (adjIdx == pvw) pvwId.clear();
+                                adjPath.clear();
+                                adjConfirm = false;
+                                chromeDirty = true;
+                            }
+                        }
+                        continue;
+                    }
+                }
                 if (inside(addTile, x, y)) { addMediaDialog(); continue; }
                 bool hit = false;
                 for (int i = 0; i < shown && !hit; ++i) {
                     const RECT& r = tiles[size_t(i)];
                     if (!inside(r, x, y)) continue;
                     hit = true;
+                    if (!proMode && cams[size_t(i)].media && !cams[size_t(i)].compo && !cams[size_t(i)].replay &&
+                        ((x > r.right - 34 && y < r.top + 34) || (cams[size_t(i)].video && cams[size_t(i)].video->audioOnly()))) {
+                        // Simple : ⚙ (ou une musique, qui ne va pas à l'image) -> panneau Réglages
+                        adjPath = cams[size_t(i)].path;
+                        adjConfirm = false;
+                        chromeDirty = true;
+                        break;
+                    }
                     if (cams[size_t(i)].media && !cams[size_t(i)].compo && x > r.right - 34 && y < r.top + 34) {   // ✕ : retirer le média
                         if (!tr.active()) {
                             reg.remove(size_t(i));
@@ -5031,6 +5142,9 @@ int main(int argc, char** argv) {
                     if (inside(kMacEdit, x, y)) { macView = true; focus = 0; chromeDirty = true; if (cfg.macros.empty()) cfg.defaultMacros(); }
                     if (inside(kTalkBtn, x, y)) icMouse = true;
                 }
+            } else if (e.type == Ev::Move && adjDrag && adjIdx >= 0) {   // volume du média (panneau Réglages)
+                const float v = std::clamp(float(x - kAdjVol.left) / float(kAdjVol.right - kAdjVol.left), 0.f, 1.f);
+                mixCh(cams[size_t(adjIdx)].name).s.fader = v <= 0.01f ? -60.f : -40.f + 50.f * v;
             } else if (e.type == Ev::Move && tr.manual) {
                 tr.t = std::clamp(float(x - kPTrack.left) / float(kPTrack.right - kPTrack.left), 0.f, 1.f);
                 if (tr.t >= 0.995f) finishTransition();
@@ -5139,6 +5253,63 @@ int main(int argc, char** argv) {
         }
         if (repA > 0) quad.draw(repTex.Get(), comp.program(), RECT{0, 0, W, H}, repA);
         if (ftbA > 0) quad.draw(blackTex.Get(), comp.program(), RECT{0, 0, W, H}, ftbA);
+        // --- sorties plein écran
+        if (outPgm.isOpen() && outPgm.closeRequested()) { outPgm.close(); chromeDirty = true; SetForegroundWindow(hwnd); }
+        if (outMv.isOpen() && outMv.closeRequested()) { outMv.close(); chromeDirty = true; SetForegroundWindow(hwnd); }
+        if (outPgm.isOpen()) outPgm.show(gpu.ctx.Get(), comp.program());
+        if (outMv.isOpen()) {
+            if (!mvTex) {
+                D3D11_TEXTURE2D_DESC d{};
+                d.Width = W;
+                d.Height = H;
+                d.MipLevels = d.ArraySize = 1;
+                d.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+                d.SampleDesc.Count = 1;
+                d.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+                gpu.device->CreateTexture2D(&d, nullptr, &mvTex);
+                if (mvTex) mvUi.init(gpu, mvTex.Get());
+            }
+            if (mvTex) {
+                // Multiview façon mélangeur : PREVIEW et PROGRAM en haut, 8 sources en dessous
+                comp.clear(mvTex.Get());
+                const RECT kMvPvw{8, 8, 952, 539}, kMvPgm{968, 8, 1912, 539};
+                int pv = n ? std::clamp(cfg.pro ? pvw : (pgm + 1) % n, 0, n - 1) : -1;
+                if (!cfg.pro && n > 1)   // Simple : la prochaine source avec une image (pas une musique)
+                    for (int k = 1; k < n; ++k) {
+                        const int j = (pgm + k) % n;
+                        if (!(cams[size_t(j)].video && cams[size_t(j)].video->audioOnly())) { pv = j; break; }
+                    }
+                if (pv >= 0 && pgmFrames[size_t(pv)]) comp.blit(*pgmFrames[size_t(pv)], mvTex.Get(), kMvPvw);
+                quad.draw(comp.program(), mvTex.Get(), kMvPgm, 1.f);
+                auto mvTile = [](int i) { return RECT{8 + (i % 4) * 478, 556 + (i / 4) * 262, 8 + (i % 4) * 478 + 466, 556 + (i / 4) * 262 + 252}; };
+                for (int i = 0; i < std::min(n, 8); ++i) {
+                    const auto& f = tileFrames[size_t(i)] ? tileFrames[size_t(i)] : pgmFrames[size_t(i)];
+                    if (f) comp.blit(*f, mvTex.Get(), mvTile(i));
+                }
+                mvUi.begin();
+                auto lab = [&](const RECT& r, const std::wstring& s, Color c, float bw) {
+                    mvUi.frame(rf(r), c, bw, 4);
+                    mvUi.fill(rf(float(r.left), float(r.bottom) - 40, float(r.right), float(r.bottom)), Color{0, 0, 0, 0.6f});
+                    mvUi.text(s, rf(float(r.left) + 12, float(r.bottom) - 40, float(r.right) - 12, float(r.bottom)), Font::Button, colors::text);
+                };
+                lab(kMvPvw, L"PREVIEW · " + (pv >= 0 ? cams[size_t(pv)].name : L"—"), green, 4);
+                lab(kMvPgm, L"PROGRAM · " + (n ? cams[size_t(std::clamp(pgm, 0, n - 1))].name : L"—"), red, 5);
+                for (int i = 0; i < std::min(n, 8); ++i)
+                    if (cams[size_t(i)].video && cams[size_t(i)].video->audioOnly())
+                        mvUi.text(cams[size_t(i)].video->paused() || cams[size_t(i)].video->ended() ? L"🎵  à l'arrêt" : L"🎵  en lecture", rf(mvTile(i)), Font::Large, Color{0.95f, 0.45f, 0.68f}, Align::Center);
+                for (int i = 0; i < std::min(n, 8); ++i)
+                    lab(mvTile(i), std::to_wstring(i + 1) + L"  " + cams[size_t(i)].name, i == pgm ? red : (cfg.pro && i == pvw) ? green : Color{0.3f, 0.32f, 0.36f}, i == pgm || (cfg.pro && i == pvw) ? 4.f : 2.f);
+                SYSTEMTIME st;
+                GetLocalTime(&st);
+                wchar_t clk[16];
+                swprintf(clk, 16, L"%02d:%02d:%02d", st.wHour, st.wMinute, st.wSecond);
+                mvUi.text(clk, rf(1500, 1030, 1904, 1074), Font::MonoBig, colors::text, Align::Right);
+                if (rec.active()) mvUi.text(L"● REC", rf(1500, 990, 1904, 1030), Font::Button, red, Align::Right);
+                if (liveCount()) mvUi.text(L"● EN DIRECT", rf(1200, 990, 1500, 1030), Font::Button, red, Align::Right);
+                mvUi.end();
+                outMv.show(gpu.ctx.Get(), mvTex.Get());
+            }
+        }
         if (remote.running()) {   // écrans distants : images 640×360 relues sans attendre le GPU (une image de retard)
             const auto tn = std::chrono::steady_clock::now();
             for (const auto& name : remote.wantedFeeds()) {
@@ -7189,6 +7360,7 @@ int main(int argc, char** argv) {
             card(kPMulti);
             label(L"MULTIVIEW · CLIQUER = PREVIEW · DOUBLE-CLIC = CUT", 296, 542, 1000);
             button(kPAddSource, L"+ Source", btn, colors::text);
+            button(kPFull, L"⛶ Plein écran", btn, colors::text);
             for (int i = 0; i < shown; ++i) {
                 const RECT& r = tiles[size_t(i)];
                 const auto& c = cams[size_t(i)];
@@ -7333,23 +7505,41 @@ int main(int argc, char** argv) {
         } else {
             // --- SIMPLE
             ui.text(L"À L'ANTENNE", rf(24, 68, 180, 100), Font::Label, red);
-            ui.text(n ? cams[size_t(pgm)].name : L"—", rf(150, 68, 900, 100), Font::Body, colors::text);
+            ui.text(n ? cams[size_t(pgm)].name : L"—", rf(150, 68, 560, 100), Font::Body, colors::text);
             ui.frame(rf(grow(kSPgm, 2)), red, 2.5f, 6);
-            if (intercom.talking()) ui.text(L"● INTERCOM : vous parlez aux écrans distants (relâchez F9 pour couper)", rf(24, 806, 1264, 834), Font::Button, green);
+            if (intercom.talking()) ui.text(L"● INTERCOM : vous parlez (relâchez F9)", rf(560, 68, 1264, 100), Font::Button, green, Align::Right);
             else if (!icHeard.empty()) {
                 std::wstring who;
                 for (const auto& s : icHeard) who += (who.empty() ? L"" : L", ") + widen(s);
-                ui.text(L"🔊 INTERCOM : " + who + L" parle — maintenez F9 pour répondre", rf(24, 806, 1264, 834), Font::Button, green);
-            } else ui.text(L"Touchez une source pour la passer à l'antenne avec un fondu de 0,5 s.", rf(24, 806, 1264, 834), Font::Body, colors::dim);
+                ui.text(L"🔊 " + who + L" parle — F9 pour répondre", rf(560, 68, 1264, 100), Font::Button, green, Align::Right);
+            } else ui.text(L"Touchez une vignette : elle passe à l'antenne en fondu", rf(560, 68, 1264, 100), Font::Small, colors::dim, Align::Right);
+            // --- barre d'insertion : de gros boutons clairs, une couleur par type
+            {
+                static const wchar_t* const icon[6] = {L"📷", L"🎬", L"🖼", L"🎵", L"T", L"⛶"};
+                static const wchar_t* const name[6] = {L"Caméra", L"Vidéo", L"Image", L"Musique", L"Titre", L"Plein écran"};
+                const Color tint[6] = {Color{0.23f, 0.51f, 0.96f}, Color{0.62f, 0.35f, 0.95f}, Color{0.10f, 0.72f, 0.65f},
+                                       Color{0.95f, 0.38f, 0.62f}, Color{0.96f, 0.66f, 0.14f}, Color{0.55f, 0.60f, 0.70f}};
+                for (int k = 0; k < 6; ++k) {
+                    const RECT r = simpleInsert(k);
+                    const bool on = k == 5 && (fsMenu || outPgm.isOpen() || outMv.isOpen());
+                    ui.fill(rf(r), on ? Color{0.10f, 0.14f, 0.24f} : Color{0.095f, 0.10f, 0.125f}, 10);
+                    ui.frame(rf(r), on ? blue : Color{0.19f, 0.20f, 0.24f}, 1.5f, 10);
+                    const D2D1_RECT_F chip = rf(float(r.left) + 8, float(r.top) + 8, float(r.left) + 44, float(r.bottom) - 8);
+                    ui.fill(chip, Color{tint[k].r * 0.30f, tint[k].g * 0.30f, tint[k].b * 0.30f}, 8);
+                    ui.text(icon[k], chip, k == 4 ? Font::Button : Font::Normal, tint[k], Align::Center);
+                    ui.text((k == 5 || k == 0 || k == 4 ? L"" : L"+ ") + std::wstring(name[k]), rf(float(r.left) + 54, float(r.top), float(r.right) - 6, float(r.bottom)), Font::Button, colors::text);
+                }
+            }
             for (int i = 0; i < shown; ++i) {
                 ui.fill(rf(tiles[size_t(i)]), colors::black, 6);
                 if (i == pgm) ui.frame(rf(grow(tiles[size_t(i)], 2)), red, 3, 7);
             }
             ui.fill(rf(addTile), Color{0.06f, 0.065f, 0.08f}, 8);
             ui.frame(rf(addTile), line, 1.5f, 8);
-            ui.text(L"+", rf(float(addTile.left), float(addTile.top) + 10, float(addTile.right), float(addTile.top) + 60), Font::Large, colors::dim, Align::Center);
-            ui.text(L"Ajouter un média", rf(float(addTile.left), float(addTile.top) + 60, float(addTile.right), float(addTile.bottom) - 8), Font::Body, colors::dim, Align::Center);
+            ui.text(L"+", rf(float(addTile.left), float(addTile.top) + 6, float(addTile.right), float(addTile.top) + 56), Font::Large, colors::dim, Align::Center);
+            ui.text(L"Ajouter un fichier", rf(float(addTile.left), float(addTile.top) + 54, float(addTile.right), float(addTile.bottom) - 6), Font::Small, colors::dim, Align::Center);
 
+            if (adjIdx < 0) {
             card(RECT{1288, 104, 1900, 504});
             label(L"HABILLAGE", 1310, 116);
             auto toggleRow = [&](const RECT& r, const std::wstring& s, bool on) {
@@ -7365,6 +7555,7 @@ int main(int argc, char** argv) {
             ui.text(L"Fonction", rf(1310, 368, 1878, 396), Font::Small, colors::dim);
             field(kSRole, cfg.titleRole, focus == 2);
             ui.text(logo.texture ? L"Changer l'image du logo…" : L"Logo : utiliser une image (PNG)…", rf(kSLogoPick), Font::Small, blue);
+            }
 
             card(RECT{1288, 520, 1900, 730});
             label(L"SON", 1310, 532);
@@ -7422,17 +7613,83 @@ int main(int argc, char** argv) {
             over.text((pro ? L"" : std::to_wstring(i + 1) + L"  ") + c.name, rf(float(r.left) + 10, float(r.bottom) - 30, float(r.right) - 6, float(r.bottom)), Font::Label, colors::text);
             if (i == pgm) obadge(float(r.left), float(r.top), L"PGM", red);
             else if (pro && i == pvw) obadge(float(r.left), float(r.top), L"PVW", green);
-            if (c.media && !c.compo) {
+            if (!pro && c.video && c.video->audioOnly()) {   // musique : pas d'image, une note et l'état de lecture
+                over.fill(rf(float(r.left), float(r.top), float(r.right), float(r.bottom) - 30), Color{0.16f, 0.06f, 0.12f});
+                over.text(c.video->paused() || c.video->ended() ? L"🎵  ▶" : L"🎵  ⏸", rf(float(r.left), float(r.top), float(r.right), float(r.bottom) - 30), Font::Large, Color{0.95f, 0.45f, 0.68f}, Align::Center);
+            }
+            if (c.media && !c.compo && !c.replay) {
                 const D2D1_RECT_F x = rf(float(r.right) - 32, float(r.top) + 2, float(r.right) - 2, float(r.top) + 32);
                 over.fill(x, Color{0, 0, 0, 0.6f}, 6);
-                over.text(L"✕", x, Font::Small, colors::text, Align::Center);
+                over.text(pro ? L"✕" : L"⚙", x, Font::Small, colors::text, Align::Center);
             }
+            if (!pro && cams[size_t(i)].path == adjPath && !adjPath.empty()) over.frame(rf(grow(r, 3)), Color{0.25f, 0.55f, 1.f}, 3, 7);
         }
         if (pro) {
             obadge(float(kPPvw.left), float(kPPvw.top), L"PVW", green);
             obadge(float(kPPgm.left), float(kPPgm.top), L"PGM", red);
         } else {
             obadge(float(kSPgm.left), float(kSPgm.top), L"PGM", red);
+        }
+        if (!pro && adjIdx >= 0) {   // panneau « Réglages » du média (redessiné à chaque image : position, niveau)
+            const Camera& c = cams[size_t(adjIdx)];
+            const bool music = c.video && c.video->audioOnly();
+            over.fill(rf(kAdjCard), Color{0.085f, 0.09f, 0.11f}, 14);
+            over.frame(rf(kAdjCard), Color{0.25f, 0.55f, 1.f}, 2, 14);
+            over.text(music ? L"RÉGLAGES · MUSIQUE" : c.video ? L"RÉGLAGES · VIDÉO" : L"RÉGLAGES · IMAGE", rf(1310, 112, 1800, 140), Font::Label, Color{0.55f, 0.72f, 1.f});
+            over.text(L"✕", rf(kAdjClose), Font::Normal, colors::dim, Align::Center);
+            over.text(c.name, rf(1310, 146, 1878, 196), Font::Large, colors::text);
+            if (c.video) {
+                const double d = std::max(0.001, c.video->durationS()), p = std::clamp(c.video->positionS(), 0.0, d);
+                over.fill(rf(kAdjBar), Color{0.03f, 0.035f, 0.045f}, 6);
+                over.fill(rf(float(kAdjBar.left), float(kAdjBar.top), float(kAdjBar.left) + float(kAdjBar.right - kAdjBar.left) * float(p / d), float(kAdjBar.bottom)),
+                          music ? Color{0.95f, 0.38f, 0.62f} : Color{0.62f, 0.35f, 0.95f}, 6);
+                over.text(mmss(p) + L" / " + mmss(d) + L"   ·   cliquez dans la barre pour aller à un moment", rf(1310, 236, 1878, 264), Font::Small, colors::dim);
+                const bool playing = !c.video->paused() && !c.video->ended();
+                auto btnO = [&](const RECT& r, const std::wstring& s, bool hi) {
+                    over.fill(rf(r), hi ? Color{0.12f, 0.24f, 0.50f} : Color{0.13f, 0.14f, 0.17f}, 10);
+                    over.frame(rf(r), hi ? Color{0.25f, 0.55f, 1.f} : Color{0.22f, 0.23f, 0.27f}, 1.5f, 10);
+                    over.text(s, rf(r), Font::Button, colors::text, Align::Center);
+                };
+                btnO(kAdjStart, L"⏮ Début", false);
+                btnO(kAdjPlay, playing ? L"⏸  Pause" : L"▶  Lecture", !playing);
+                btnO(kAdjLoop, c.video->loop ? L"⟲ En boucle" : L"→ Une fois", c.video->loop);
+            } else {
+                over.textBlock(L"Image fixe. Touchez sa vignette (ou « À l'antenne ») pour l'afficher ; le fondu est automatique.", rf(1310, 210, 1878, 330), Font::Body, colors::dim);
+            }
+            if (c.video) {
+                const float fd = mixCh(c.name).s.fader, v = fd <= -59.f ? 0.f : std::clamp((fd + 40.f) / 50.f, 0.f, 1.f);
+                over.text(L"Volume", rf(1310, 348, 1420, 396), Font::Body, colors::dim);
+                over.fill(rf(kAdjVol), Color{0.03f, 0.035f, 0.045f}, 8);
+                over.fill(rf(float(kAdjVol.left), float(kAdjVol.top), float(kAdjVol.left) + float(kAdjVol.right - kAdjVol.left) * v, float(kAdjVol.bottom)), Color{0.15f, 0.70f, 0.35f}, 8);
+                over.dot(float(kAdjVol.left) + float(kAdjVol.right - kAdjVol.left) * v, float(kAdjVol.top + kAdjVol.bottom) / 2, 13, colors::text);
+                over.text(v <= 0 ? L"coupé" : dbText(fd) + L" dB", rf(1796, 348, 1890, 396), Font::Mono, colors::text, Align::Right);
+            }
+            if (music) {
+                over.fill(rf(kAdjAir), Color{0.16f, 0.06f, 0.12f}, 10);
+                over.textBlock(L"🎵 Fond sonore, sur toutes les images", rf(float(kAdjAir.left) + 12, float(kAdjAir.top) + 6, float(kAdjAir.right) - 8, float(kAdjAir.bottom)), Font::Small, colors::text);
+            } else {
+                const bool onAir = adjIdx == pgm;
+                over.fill(rf(kAdjAir), onAir ? Color{0.35f, 0.06f, 0.07f} : Color{0.88f, 0.13f, 0.13f}, 10);
+                over.text(onAir ? L"● À L'ANTENNE" : L"METTRE À L'ANTENNE", rf(kAdjAir), Font::Button, colors::text, Align::Center);
+            }
+            over.fill(rf(kAdjDel), adjConfirm ? Color{0.55f, 0.10f, 0.10f} : Color{0.13f, 0.14f, 0.17f}, 10);
+            over.frame(rf(kAdjDel), adjConfirm ? red : Color{0.22f, 0.23f, 0.27f}, 1.5f, 10);
+            over.text(adjConfirm ? L"Confirmer : retirer" : L"🗑  Retirer", rf(kAdjDel), Font::Button, colors::text, Align::Center);
+        }
+        if (fsMenu) {
+            const bool many = listMonitors().size() > 1;
+            const RECT box{fsMenuRect(0).left - 10, fsMenuRect(0).top - 12, fsMenuRect(0).right + 10, fsMenuRect(3).bottom + 12};
+            over.fill(rf(box), Color{0.07f, 0.08f, 0.10f, 0.97f}, 12);
+            over.frame(rf(box), Color{0.25f, 0.45f, 0.95f}, 1.5f, 12);
+            const std::wstring items[4] = {
+                outPgm.isOpen() ? L"■  Fermer la sortie PROGRAM" : (many ? L"▶  PROGRAM sur l'écran 2" : L"▶  PROGRAM sur un 2e écran (aucun branché)"),
+                outMv.isOpen() ? L"■  Fermer le Multiview" : (many ? L"▦  Multiview sur l'écran 2" : L"▦  Multiview plein écran (Échap pour revenir)"),
+                L"⛶  PROGRAM en plein écran ici (Échap pour revenir)",
+                isFullscreen(hwnd) ? L"⤢  Quitter le plein écran de Zu (F11)" : L"⤢  Zu Régie en plein écran (F11)"};
+            for (int k = 0; k < 4; ++k) {
+                over.fill(rf(fsMenuRect(k)), Color{0.12f, 0.13f, 0.16f}, 8);
+                over.text(items[k], rf(float(fsMenuRect(k).left) + 16, float(fsMenuRect(k).top), float(fsMenuRect(k).right), float(fsMenuRect(k).bottom)), Font::Body, colors::text);
+            }
         }
         over.end();
 
