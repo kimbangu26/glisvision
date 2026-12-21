@@ -184,6 +184,25 @@ Galaxy A05 (SM-A055F, Android 15, encodeur `c2.mtk.avc.encoder`) en Wi-Fi 2,4 GH
 - À examiner côté régie : la file de l'encodeur déborde à la reprise du flux après une coupure (rafale d'images).
 - Défauts de l'appli S1 à examiner : listes Résolution et Rotation vides, horodatage caméra « INCONNU », avertissement Kotlin `VideoEncoder.kt:62`.
 
+### 10.1 Deuxième prise : 5 Mb/s, latence SRT 250 ms
+
+Même téléphone et même pièce. Réglages : débit 5 000 kb/s, latence SRT 250 ms des deux côtés (`--latency 250`). Durée 2 min 27 s. Fichiers `telephone/session4_*`.
+
+| Mesure | Prise 1 (10 Mb/s, 120 ms) | Prise 2 (5 Mb/s, 250 ms) |
+|---|---|---|
+| Images décodées | 29,55 i/s | 25,90 i/s |
+| Débit reçu | 10,27 Mb/s | 4,73 Mb/s |
+| Pertes TS / PES jetés | 146 / 65 | **586 / 332** |
+| RTT SRT au pire | 267 ms | **1 216 ms** |
+| Encodeur PROGRAM, images jetées | 129 | 19 |
+| Latence verre à verre | 300 ms (médiane) | 400 ms, puis 633 ms après une coupure |
+
+**Le Wi-Fi était bien pire pendant cette prise** : l'aller-retour SRT a dépassé 1 s à plusieurs reprises, avec des pertes dès le démarrage, et l'image est restée figée environ 5 s vers t = 100–108 s. La comparaison entre les réglages n'est donc pas concluante : le réseau varie plus d'une minute à l'autre que l'effet des réglages. Ces réglages n'ont toutefois pas suffi à protéger l'image sur ce Wi-Fi 2,4 GHz.
+
+**Défaut régie à corriger : la latence ne redescend pas après une coupure.** Elle était stable à 400 ms (soit 300 ms de la prise 1 plus les 130 ms de réserve SRT supplémentaires). Après la coupure, elle est passée à 633 ms et y est restée jusqu'à la fin (relevés 633 et 634 ms une minute plus tard). SRT livre les paquets à latence fixe : le retard supplémentaire d'environ 7 images s'accumule donc dans la régie, entre la sortie SRT et l'affichage (file de décodage ou de présentation). La régie devrait jeter les images en retard pour revenir à la latence nominale, comme le fait déjà la file de l'encodeur.
+
+**Prochaine étape réseau** : tester en 5 GHz ou avec le téléphone près du routeur, pour séparer l'effet du Wi-Fi de celui des réglages.
+
 ## Anomalies à examiner (sans gravité)
 
 > Les points 0, 0b, 0c, 2 et 3 sont traités au § 9.
