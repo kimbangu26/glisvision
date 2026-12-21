@@ -159,6 +159,31 @@ Compilation : Zig 0.17.1 (clang 22.1.8), CMake 4.4.4, Ninja 1.13.2, chaîne `too
 
 Le surcoût restant est de **0,3 à 0,9 ms**. L'ancien exécutable a lui-même varié de 3,0 à 4,3 ms au fil des essais : le PC chauffe après une heure de mesures. Un essai isolé à 103 images jetées n'a pas été reproduit et vient de l'état du système, pas du code.
 
+## 10. Premier signal téléphone réel (21/12/2026)
+
+Galaxy A05 (SM-A055F, Android 15, encodeur `c2.mtk.avc.encoder`) en Wi-Fi 2,4 GHz (−72 dBm, liaison 52 Mb/s), régie v2. Fichiers dans `telephone/`.
+
+**Bug trouvé dans l'appli S1** : l'image était uniforme (grise, puis noire) sur le téléphone lui-même. `GlRenderer.kt` faisait `quad.position(2)` sur un ByteBuffer, dont la position compte en octets. Les coordonnées de texture étaient donc décalées et toute l'image prenait la couleur d'un seul texel. La correction `position(2 * 4)` est dans le commit fce060e. Après correction, l'image réelle s'affiche sur le téléphone, dans MULTIVIEW et dans PROGRAM.
+
+**Prise de 3 min 37 s** (720p30, 10 Mb/s, latence SRT 120 ms, sans proxy) :
+
+| Mesure | Valeur |
+|---|---|
+| Images décodées | 29,55 i/s en moyenne, 0 erreur de décodage |
+| Débit reçu | 10,27 Mb/s en moyenne |
+| Pertes TS / PES jetés | 146 / 65, presque toutes pendant deux coupures Wi-Fi (t = 64–67 s et t = 107–111 s) |
+| Paquets SRT perdus (trop tard) | 2 225 puis 257 pendant ces coupures, RTT jusqu'à 267 ms ; sinon 0 à 8 par seconde |
+| Encodeur PROGRAM | 6 430 images entrées, 129 jetées (file pleine), presque toutes pendant la reprise après les coupures |
+| Reconnexion | automatique quand la régie a été relancée |
+
+**Latence verre à verre** : horloge `latency-clock.html` comparée à la même horloge filmée et affichée dans MULTIVIEW, sur 7 captures d'écran : 266, 267, 267, 300, 300, 300 et 467 ms. La médiane est de **300 ms** et la moyenne de 310 ms. Ce chiffre comprend l'exposition caméra, l'encodage, le tampon SRT de 120 ms, le décodage, la composition et l'affichage, à une image près (33 ms). Captures : `telephone/latence_300ms.jpg` et `telephone/latence_267ms.jpg`.
+
+**Conclusions**
+- La chaîne téléphone → SRT → décodage matériel → composition → Quick Sync fonctionne de bout en bout avec une image réelle.
+- La limite actuelle est le Wi-Fi 2,4 GHz faible, pas le PC. Pistes : débit à 4–6 Mb/s, latence SRT à 250–300 ms, 5 GHz ou téléphone plus près du routeur.
+- À examiner côté régie : la file de l'encodeur déborde à la reprise du flux après une coupure (rafale d'images).
+- Défauts de l'appli S1 à examiner : listes Résolution et Rotation vides, horodatage caméra « INCONNU », avertissement Kotlin `VideoEncoder.kt:62`.
+
 ## Anomalies à examiner (sans gravité)
 
 > Les points 0, 0b, 0c, 2 et 3 sont traités au § 9.
@@ -174,7 +199,7 @@ Le surcoût restant est de **0,3 à 0,9 ms**. L'ancien exécutable a lui-même v
 
 ## Reste à faire
 
-- Installer l'APK : brancher le téléphone, activer le débogage USB, puis `adb install -r <chemin>\zu-s1-premier-signal-debug.apk`.
-- Démarrer la caméra (IP 192.168.0.189, ports 7401/7403) et relever les statistiques SRT.
+- ~~Installer l'APK, démarrer la caméra, relever les statistiques SRT~~ : fait, voir § 10.
+- Refaire une prise avec un débit plus bas ou une latence SRT plus haute, puis à 5 GHz.
 - Relancer la régie SRT le jour du test (`5-cameras-telephones.bat`), puis la quitter avec Échap pour que la sortie soit finalisée.
 - Capacité avec des flux SRT réels : le Wi-Fi 2,4 GHz (`TP-Link_2.4GHz`) sera sans doute la vraie limite, bien avant le GPU.
