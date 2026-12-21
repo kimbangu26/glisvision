@@ -17,6 +17,8 @@ struct Picture {
     int width = 0, height = 0;
 };
 bool loadPicture(GpuContext& gpu, const std::wstring& path, Picture& out);
+// Vignette : recopie une petite texture BGRA en PNG (seul passage par le CPU, quelques Ko, hors direct).
+bool savePicture(GpuContext& gpu, ID3D11Texture2D* bgra, const std::wstring& path);
 
 // Source « image fixe » : publie une seule image.
 class ImageSource : public Source {

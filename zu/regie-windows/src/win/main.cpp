@@ -6,6 +6,7 @@
 // Aucune image vidéo ne passe par la mémoire CPU (invariant I-7).
 
 #include <ws2tcpip.h>
+#include <iphlpapi.h>
 
 #include <algorithm>
 #include <atomic>
@@ -136,6 +137,9 @@ struct Settings {
     std::wstring audioFixed;         // nom de la source fixe
     std::vector<QuickTitle> titles;
     std::vector<Scene> scenes;
+    std::wstring opened;             // dernière ouverture "AAAA-MM-JJ HH:MM"
+    int maxCams = 0;                 // caméras vues dans ce projet
+    bool logoOnStart = false;        // logo affiché dès l'ouverture (« logo permanent »)
     std::string path;
 
     static std::vector<std::wstring> split(const std::wstring& v) {
@@ -171,6 +175,9 @@ struct Settings {
             else if (k == "titre_duree") holdS = std::clamp(_wtoi(v.c_str()), 0, 600);
             else if (k == "son") afv = v != L"fixe";
             else if (k == "son_source") audioFixed = v;
+            else if (k == "ouvert") opened = v;
+            else if (k == "cameras") maxCams = _wtoi(v.c_str());
+            else if (k == "logo_actif") logoOnStart = v == L"1";
             else if (k == "titre") { auto s = split(v); titles.push_back({s[0], s.size() > 1 ? s[1] : L""}); }
             else if (k == "scene") { auto s = split(v); scenes.push_back({s[0], s.size() > 1 ? s[1] : L"", s.size() > 2 && s[2] == L"1"}); }
         }
@@ -189,7 +196,10 @@ struct Settings {
           << "transition=" << trans << "\n"
           << "titre_duree=" << holdS << "\n"
           << "son=" << (afv ? "afv" : "fixe") << "\n"
-          << "son_source=" << narrow(audioFixed) << "\n";
+          << "son_source=" << narrow(audioFixed) << "\n"
+          << "ouvert=" << narrow(opened) << "\n"
+          << "cameras=" << maxCams << "\n"
+          << "logo_actif=" << (logoOnStart ? 1 : 0) << "\n";
         for (auto& t : titles) f << "titre=" << narrow(t.name) << "|" << narrow(t.role) << "\n";
         for (auto& s : scenes) f << "scene=" << narrow(s.name) << "|" << narrow(s.source) << "|" << (s.title ? 1 : 0) << "\n";
     }
@@ -492,7 +502,7 @@ HWND createWindow() {
     RegisterClassW(&wc);
     RECT r{0, 0, W * 2 / 3, H * 2 / 3};
     AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
-    return CreateWindowExW(WS_EX_ACCEPTFILES, L"ZuRegie", L"Zu Régie v0.3", WS_OVERLAPPEDWINDOW | WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT,
+    return CreateWindowExW(WS_EX_ACCEPTFILES, L"ZuRegie", L"Zu Régie v0.3.1", WS_OVERLAPPEDWINDOW | WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT,
                            r.right - r.left, r.bottom - r.top, nullptr, nullptr, wc.hInstance, nullptr);
 }
 
@@ -627,6 +637,234 @@ struct Transition {
     bool active() const { return from >= 0 && to >= 0 && (autoRun || manual); }
 };
 
+// ---------------------------------------------------------------- Accueil & projets (maquette 01)
+
+// Un projet = un fichier de réglages dans %LOCALAPPDATA%\Zu\projets\ (+ vignette .png du même nom).
+struct ProjectInfo {
+    std::string path;
+    std::wstring name, opened, thumb;
+    int cams = 0;
+    bool pro = false;
+};
+
+std::wstring nowStamp() {
+    SYSTEMTIME st;
+    GetLocalTime(&st);
+    wchar_t b[32];
+    swprintf(b, 32, L"%04u-%02u-%02u %02u:%02u", st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute);
+    return b;
+}
+
+// "2026-12-21 13:42" -> « Aujourd'hui, 13:42 », « Hier, 13:42 » ou « 24 nov. »
+std::wstring friendlyDate(const std::wstring& s) {
+    if (s.size() < 16) return L"jamais ouvert";
+    SYSTEMTIME st;
+    GetLocalTime(&st);
+    FILETIME ft;
+    SystemTimeToFileTime(&st, &ft);
+    ULARGE_INTEGER now{{ft.dwLowDateTime, ft.dwHighDateTime}};
+    SYSTEMTIME d{};
+    d.wYear = WORD(_wtoi(s.substr(0, 4).c_str()));
+    d.wMonth = WORD(_wtoi(s.substr(5, 2).c_str()));
+    d.wDay = WORD(_wtoi(s.substr(8, 2).c_str()));
+    SystemTimeToFileTime(&d, &ft);
+    ULARGE_INTEGER then{{ft.dwLowDateTime, ft.dwHighDateTime}};
+    SYSTEMTIME today = st;
+    today.wHour = today.wMinute = today.wSecond = today.wMilliseconds = 0;
+    SystemTimeToFileTime(&today, &ft);
+    ULARGE_INTEGER midnight{{ft.dwLowDateTime, ft.dwHighDateTime}};
+    (void)now;
+    const std::wstring hm = s.substr(11, 5);
+    if (then.QuadPart >= midnight.QuadPart) return L"Aujourd'hui, " + hm;
+    if (then.QuadPart + 864000000000ULL >= midnight.QuadPart) return L"Hier, " + hm;
+    static const wchar_t* months[12] = {L"janv.", L"févr.", L"mars", L"avr.", L"mai", L"juin", L"juil.", L"août", L"sept.", L"oct.", L"nov.", L"déc."};
+    return std::to_wstring(d.wDay) + L" " + months[std::clamp(int(d.wMonth) - 1, 0, 11)];
+}
+
+std::vector<ProjectInfo> listProjects(const std::string& dir) {
+    std::vector<ProjectInfo> v;
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW(widen(dir + "\\*.txt").c_str(), &fd);
+    if (h == INVALID_HANDLE_VALUE) return v;
+    do {
+        ProjectInfo p;
+        p.path = dir + "\\" + narrow(fd.cFileName);
+        Settings s;
+        s.load(p.path);
+        p.name = s.project;
+        p.opened = s.opened;
+        p.cams = s.maxCams;
+        p.pro = s.pro;
+        p.thumb = widen(p.path.substr(0, p.path.size() - 4) + ".png");
+        v.push_back(p);
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+    std::sort(v.begin(), v.end(), [](const ProjectInfo& a, const ProjectInfo& b) { return a.opened > b.opened; });
+    return v;
+}
+
+// Chemin libre pour un nouveau projet : nom de fichier tiré du nom du projet.
+std::string newProjectPath(const std::string& dir, const std::wstring& name) {
+    std::wstring base;
+    for (wchar_t c : name) base.push_back(wcschr(L"\\/:*?\"<>|", c) ? L'_' : c);
+    if (base.empty()) base = L"Projet";
+    for (int i = 1;; ++i) {
+        const std::string p = dir + "\\" + narrow(base + (i > 1 ? L" " + std::to_wstring(i) : L"")) + ".txt";
+        if (GetFileAttributesW(widen(p).c_str()) == INVALID_FILE_ATTRIBUTES) return p;
+    }
+}
+
+// Modèles de production : nom, description, scènes (nom -> caméra), titres, transition, son, logo permanent.
+struct Template {
+    const wchar_t* name;
+    const wchar_t* desc;
+    std::vector<Scene> scenes;
+    std::vector<QuickTitle> titles;
+    int trans;
+    bool afv, logo, pro;
+};
+const std::vector<Template>& templates() {
+    static const std::vector<Template> t = {
+        {L"Culte", L"4 scènes · audio console fixe · logo permanent",
+         {{L"Accueil", L"CAM1", false}, {L"Louange", L"CAM2", false}, {L"Prédication", L"CAM1", true}, {L"Annonces", L"CAM3", true}},
+         {{L"Pasteur", L"Prédication · Culte du dimanche"}, {L"Chorale", L"Louange"}, {L"Annonces", L"Vie de l'église"}}, kFade, false, true, false},
+        {L"Journal télévisé", L"Plateau, sujets, bandeau infos, défilant",
+         {{L"Plateau", L"CAM1", false}, {L"Présentateur", L"CAM2", true}, {L"Invité", L"CAM3", true}},
+         {{L"Présentateur", L"Journal"}, {L"Invité", L"Fonction"}}, kCut, true, true, true},
+        {L"Conférence", L"Orateur + présentation, PiP",
+         {{L"Orateur", L"CAM1", true}, {L"Présentation", L"CAM2", false}, {L"Public", L"CAM3", false}},
+         {{L"Orateur", L"Titre de l'intervention"}}, kFade, false, true, false},
+        {L"Mariage", L"Générique, musique, ISO activé",
+         {{L"Cérémonie", L"CAM1", false}, {L"Les mariés", L"CAM2", true}, {L"Invités", L"CAM3", false}},
+         {{L"Les mariés", L"Mariage"}}, kFade, false, false, false},
+        {L"Concert", L"6 caméras, replay, AFV désactivé",
+         {{L"Scène large", L"CAM1", false}, {L"Chanteur", L"CAM2", false}, {L"Musiciens", L"CAM3", false}, {L"Public", L"CAM4", false}},
+         {{L"Artiste", L"Concert"}}, kFade, false, true, true},
+        {L"Match de football", L"Score, chrono, replay 15 s",
+         {{L"Plan large", L"CAM1", false}, {L"Plan serré", L"CAM2", false}, {L"Tribune", L"CAM3", false}},
+         {{L"Équipe A — Équipe B", L"Championnat"}}, kCut, true, true, true},
+        {L"Interview", L"2 caméras + plan large, AFV",
+         {{L"Invité", L"CAM1", true}, {L"Journaliste", L"CAM2", true}, {L"Plan large", L"CAM3", false}},
+         {{L"Invité", L"Fonction"}, {L"Journaliste", L"Rédaction"}}, kCut, true, true, true},
+        {L"Émission studio", L"Plateau, invités, macros",
+         {{L"Plateau", L"CAM1", false}, {L"Invité 1", L"CAM2", true}, {L"Invité 2", L"CAM3", true}},
+         {{L"Animateur", L"Émission"}, {L"Invité", L"Fonction"}}, kFade, true, true, true},
+    };
+    return t;
+}
+
+// Capacités détectées au démarrage (et sur « Relancer le test matériel »).
+struct HwInfo {
+    std::wstring gpu, encoder, decoder, network, screens, disk, windows, host;
+};
+HwInfo detectHardware(GpuContext& gpu, const std::string& outDir, const std::string& ip) {
+    HwInfo h;
+    h.gpu = widen(gpu.adapterName);
+    for (const wchar_t* cut : {L"(R)", L"(TM)", L"®"})
+        for (auto p = h.gpu.find(cut); p != std::wstring::npos; p = h.gpu.find(cut)) h.gpu.erase(p, wcslen(cut));
+    h.gpu += L" · D3D11";
+    const auto encs = MfH264Encoder::list();
+    if (encs.empty()) h.encoder = L"aucun encodeur matériel";
+    else {
+        std::wstring e = widen(encs[0].name);
+        for (const wchar_t* cut : {L" H264 Encoder MFT", L" H.264 Encoder MFT", L" Encoder MFT", L"®", L"(R)"})
+            if (auto p = e.find(cut); p != std::wstring::npos) e.erase(p, wcslen(cut));
+        h.encoder = e + L" · H.264";
+    }
+    h.decoder = L"D3D11VA · matériel";
+    // Réseau : carte qui porte l'adresse de la régie, type et débit du lien
+    h.network = widen(ip);
+    ULONG len = 15000;
+    std::vector<uint8_t> buf(len);
+    auto* aa = reinterpret_cast<IP_ADAPTER_ADDRESSES*>(buf.data());
+    if (GetAdaptersAddresses(AF_INET, GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER, nullptr, aa, &len) == NO_ERROR) {
+        for (auto* a = aa; a; a = a->Next) {
+            bool match = false;
+            for (auto* u = a->FirstUnicastAddress; u; u = u->Next) {
+                char s[64];
+                inet_ntop(AF_INET, &reinterpret_cast<sockaddr_in*>(u->Address.lpSockaddr)->sin_addr, s, sizeof s);
+                match |= ip == s;
+            }
+            if (!match) continue;
+            const std::wstring type = a->IfType == IF_TYPE_IEEE80211 ? L"Wi-Fi" : a->IfType == IF_TYPE_ETHERNET_CSMACD ? L"Ethernet" : L"Réseau";
+            const double mbps = double(a->TransmitLinkSpeed) / 1e6;
+            h.network = type + (mbps >= 1000 ? fmt(L" %.0f Gb/s", mbps / 1000) : fmt(L" %.0f Mb/s", mbps)) + L" · " + widen(ip);
+            break;
+        }
+    }
+    const int mon = GetSystemMetrics(SM_CMONITORS);
+    h.screens = std::to_wstring(mon) + (mon > 1 ? L" (régie + sortie PROGRAM possible)" : L" (régie)");
+    ULARGE_INTEGER freeB{};
+    const std::wstring root = widen(outDir).substr(0, 3);
+    if (GetDiskFreeSpaceExW(widen(outDir).c_str(), &freeB, nullptr, nullptr) || GetDiskFreeSpaceExW(root.c_str(), &freeB, nullptr, nullptr))
+        h.disk = root + L" · " + fmt(L"%.0f Go libres", double(freeB.QuadPart) / 1e9) + fmt(L" ≈ %.0f h", double(freeB.QuadPart) / (8e6 / 8 * 3600));
+    using RtlGetVersionFn = LONG(WINAPI*)(OSVERSIONINFOW*);
+    OSVERSIONINFOW ov{sizeof ov};
+    if (auto f = reinterpret_cast<RtlGetVersionFn>(reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlGetVersion")))) f(&ov);
+    h.windows = ov.dwBuildNumber >= 22000 ? L"Windows 11" : L"Windows 10";
+    char host[128] = {};
+    gethostname(host, sizeof host);
+    h.host = upper(widen(host));
+    return h;
+}
+
+// Session en cours : présente tant que la production n'est pas refermée proprement.
+struct Session {
+    bool found = false;
+    std::string project;
+    std::wstring name, recPath;
+    int cams = 0;
+    int minutesAgo = 0;
+    double recMo = 0;
+};
+Session readSession(const std::string& file) {
+    Session s;
+    std::ifstream f(widen(file).c_str());
+    if (!f) return s;
+    std::string line;
+    while (std::getline(f, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        const auto eq = line.find('=');
+        if (eq == std::string::npos) continue;
+        const std::string k = line.substr(0, eq), v = line.substr(eq + 1);
+        if (k == "projet") s.project = v;
+        else if (k == "nom") s.name = widen(v);
+        else if (k == "rec") s.recPath = widen(v);
+        else if (k == "cameras") s.cams = std::atoi(v.c_str());
+    }
+    s.found = !s.project.empty() && GetFileAttributesW(widen(s.project).c_str()) != INVALID_FILE_ATTRIBUTES;
+    WIN32_FILE_ATTRIBUTE_DATA fa;
+    if (GetFileAttributesExW(widen(file).c_str(), GetFileExInfoStandard, &fa)) {
+        FILETIME now;
+        GetSystemTimeAsFileTime(&now);
+        const ULONGLONG a = (ULONGLONG(now.dwHighDateTime) << 32) | now.dwLowDateTime;
+        const ULONGLONG b = (ULONGLONG(fa.ftLastWriteTime.dwHighDateTime) << 32) | fa.ftLastWriteTime.dwLowDateTime;
+        s.minutesAgo = int((a - b) / 600000000ULL);
+    }
+    if (!s.recPath.empty() && GetFileAttributesExW(s.recPath.c_str(), GetFileExInfoStandard, &fa))
+        s.recMo = double((ULONGLONG(fa.nFileSizeHigh) << 32) | fa.nFileSizeLow) / 1e6;
+    return s;
+}
+void writeSession(const std::string& file, const Settings& cfg, const std::string& recPath, int cams) {
+    std::ofstream f(widen(file).c_str());
+    f << "projet=" << cfg.path << "\nnom=" << narrow(cfg.project) << "\nrec=" << recPath << "\ncameras=" << cams << "\n";
+}
+
+// --- mise en page de l'Accueil
+const RECT kHFr{1700, 18, 1772, 66}, kHGear{1786, 18, 1858, 66};
+const RECT kHomeBtn{8, 0, 88, 60};   // « ZU » dans la régie : retour à l'accueil
+RECT tplRect(int i, int top) {
+    const int w = 268, h = 108;
+    const int x = 38 + (i % 5) * (w + 14), y = top + (i / 5) * (h + 14);
+    return RECT{x, y, x + w, y + h};
+}
+RECT recentRect(int i, int top) {
+    const int w = 334, h = 262;
+    const int x = 38 + (i % 4) * (w + 16), y = top + (i / 4) * (h + 16);
+    return RECT{x, y, x + w, y + h};
+}
+RECT roleRect(int i) { return RECT{1470, 140 + i * 98, 1864, 226 + i * 98}; }
+
 double cpuPercent() {   // charge du processeur depuis l'appel précédent
     static ULONGLONG pi = 0, pk = 0, pu = 0;
     FILETIME i, k, u;
@@ -657,8 +895,17 @@ int main(int argc, char** argv) {
         return 1;
     }
     if (opt.outDir.empty()) opt.outDir = knownFolder(FOLDERID_Videos) + "\\Zu";
-    Settings cfg;
-    cfg.load(appData + "\\regie.txt");
+    // Projets : un fichier par production ; l'ancien réglage unique (regie.txt) devient un projet.
+    const std::string projDir = appData + "\\projets", sessionFile = appData + "\\session.txt";
+    CreateDirectoryW(widen(projDir).c_str(), nullptr);
+    if (listProjects(projDir).empty() && GetFileAttributesW(widen(appData + "\\regie.txt").c_str()) != INVALID_FILE_ATTRIBUTES) {
+        Settings old;
+        old.load(appData + "\\regie.txt");
+        old.path = newProjectPath(projDir, old.project);
+        if (old.opened.empty()) old.opened = nowStamp();
+        old.save();
+    }
+    Settings cfg;   // projet ouvert (vide tant qu'on est à l'accueil)
 
     auto fatal = [](const wchar_t* what) {
         MessageBoxW(nullptr, what, L"Zu Régie — erreur", MB_ICONERROR);
@@ -671,7 +918,7 @@ int main(int argc, char** argv) {
 
     GpuContext gpu;
     if (!gpu.init(opt.adapter)) return fatal(L"Aucun GPU Direct3D 11 avec décodage vidéo.");
-    std::printf("Zu Régie v0.3 — GPU : %s\n", gpu.adapterName.c_str());
+    std::printf("Zu Régie v0.3.1 — GPU : %s\n", gpu.adapterName.c_str());
     Compositor comp;
     if (!comp.init(gpu, W, H)) return fatal(L"Initialisation du compositeur impossible.");
     auto uiTex = comp.createBgra(), mixA = comp.createBgra(), mixB = comp.createBgra(), titleTex = comp.createBgra(),
@@ -684,6 +931,17 @@ int main(int argc, char** argv) {
     comp.clear(blackTex.Get());
     std::vector<ComPtr<ID3D11Texture2D>> nv12Ring;
     for (int i = 0; i < 8; ++i) nv12Ring.push_back(comp.createNv12());
+    ComPtr<ID3D11Texture2D> thumbTex;   // vignette des projets (480x270)
+    {
+        D3D11_TEXTURE2D_DESC d{};
+        d.Width = 480;
+        d.Height = 270;
+        d.MipLevels = d.ArraySize = 1;
+        d.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        d.SampleDesc.Count = 1;
+        d.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+        gpu.device->CreateTexture2D(&d, nullptr, &thumbTex);
+    }
 
     Registry reg;
     for (auto& f : opt.files) addMediaFile(gpu, reg, widen(f));
@@ -698,6 +956,9 @@ int main(int argc, char** argv) {
     Beacon beacon;
     beacon.start(opt.srtPorts);
     const std::string ip = localIp();
+    HwInfo hw = detectHardware(gpu, opt.outDir, ip);
+    Session lastSession = readSession(sessionFile);
+    if (lastSession.found) std::printf("[projet] production interrompue détectée : %s\n", lastSession.project.c_str());
     const std::wstring outDirShort = opt.outDir == knownFolder(FOLDERID_Videos) + "\\Zu" ? L"Vidéos\\Zu" : widen(opt.outDir);
     std::wstring portsText;
     for (size_t i = 0; i < opt.srtPorts.size(); ++i) portsText += (i ? L" / " : L"") + std::to_wstring(opt.srtPorts[i]);
@@ -822,6 +1083,7 @@ int main(int argc, char** argv) {
     auto toggleRec = [&] {
         if (rec.active()) rec.stop();
         else if (!rec.start(gpu, opt, opt.outDir)) say(L"Enregistrement impossible");
+        else writeSession(sessionFile, cfg, rec.path, cfg.maxCams);
     };
     auto addMediaDialog = [&] {
         const std::wstring f = pickFile(hwnd, L"Médias (vidéos, images)\0*.mp4;*.mov;*.mkv;*.ts;*.m4v;*.avi;*.wmv;*.png;*.jpg;*.jpeg;*.bmp;*.gif\0Tous les fichiers\0*.*\0",
@@ -847,6 +1109,154 @@ int main(int argc, char** argv) {
             if (i < cfg.titles.size()) return (focus - 10) % 2 ? &cfg.titles[i].role : &cfg.titles[i].name;
         }
         return nullptr;
+    };
+
+    using namespace ui_colors;
+    // --- aides de dessin (décor : ui)
+    auto card = [&](const RECT& r) {
+        ui.fill(rf(r), ui_colors::card, 12);
+        ui.frame(rf(r), line, 1.5f, 12);
+    };
+    auto button = [&](const RECT& r, const std::wstring& s, Color bg, Color fg, Font f = Font::Button, Color border = line) {
+        ui.fill(rf(r), bg, 9);
+        ui.frame(rf(r), border, 1.5f, 9);
+        ui.text(s, rf(r), f, fg, Align::Center);
+    };
+    auto label = [&](const std::wstring& s, float x, float y, float w = 600, Color c = colors::dim) {
+        ui.text(s, rf(x, y, x + w, y + 26), Font::Label, c);
+    };
+    auto field = [&](const RECT& r, const std::wstring& s, bool f, Font font = Font::Body) {
+        ui.fill(rf(r), ui_colors::field, 8);
+        ui.frame(rf(r), f ? blue : line, f ? 2.f : 1.5f, 8);
+        ui.text(s + (f ? L"|" : L""), rf(float(r.left) + 14, float(r.top), float(r.right) - 10, float(r.bottom)), font, colors::text);
+    };
+    auto pill = [&](float x, float y, float w, float h, const std::wstring& s, Color bg, Color fg, Color border) {
+        ui.fill(rf(x, y, x + w, y + h), bg, 7);
+        ui.frame(rf(x, y, x + w, y + h), border, 1.5f, 7);
+        ui.text(s, rf(x, y, x + w, y + h), Font::Mono, fg, Align::Center);
+    };
+    auto badge = [&](float x, float y, const wchar_t* s, Color bg) {
+        const float w = ui.measure(s, Font::Mono) + 18;
+        ui.fill(rf(x, y, x + w, y + 28), bg, 4);
+        ui.text(s, rf(x, y, x + w, y + 28), Font::Mono, colors::text, Align::Center);
+    };
+    auto meterV = [&](float x, float top, float bottom, float db) {   // barre verticale -60..0 dBFS
+        ui.fill(rf(x, top, x + 10, bottom), Color{0.03f, 0.035f, 0.04f}, 2);
+        const float v = std::clamp((db + 60.f) / 60.f, 0.f, 1.f);
+        if (v <= 0) return;
+        const float y = bottom - (bottom - top) * v;
+        ui.fill(rf(x, y, x + 10, bottom), db > -6 ? red : db > -18 ? amber : green, 2);
+    };
+    auto dbText = [](float db) { return db <= -59.f ? std::wstring(L"-∞") : fmt(L"%.1f", db); };
+
+    // ------------------------------------------------ projets et accueil
+    bool home = true, showAll = false;
+    std::vector<ProjectInfo> projects = listProjects(projDir);
+    std::map<std::string, Picture> thumbs;   // vignettes chargées, par chemin de projet
+    auto loadThumbs = [&] {
+        for (auto& p : projects) {
+            if (thumbs.count(p.path) || GetFileAttributesW(p.thumb.c_str()) == INVALID_FILE_ATTRIBUTES) continue;
+            Picture pic;
+            if (loadPicture(gpu, p.thumb, pic)) thumbs[p.path] = pic;
+        }
+    };
+    loadThumbs();
+    auto uniqueName = [&](const std::wstring& base) {
+        for (int i = 1;; ++i) {
+            const std::wstring nm = base + (i > 1 ? L" " + std::to_wstring(i) : L"");
+            if (std::none_of(projects.begin(), projects.end(), [&](const ProjectInfo& p) { return p.name == nm; })) return nm;
+        }
+    };
+    auto openProject = [&](const std::string& path) {
+        cfg = Settings{};
+        cfg.load(path);
+        cfg.opened = nowStamp();
+        cfg.save();
+        logo = Picture{};
+        if (!cfg.logoPath.empty() && !loadPicture(gpu, cfg.logoPath, logo)) cfg.logoPath.clear();
+        logoOn = cfg.logoOnStart;
+        titleOn = ftb = false;
+        logoA = titleA = ftbA = 0;
+        titleDirty = badgeDirty = chromeDirty = true;
+        focus = 0;
+        tab = 0;
+        tr = Transition{};
+        pendingTitle = -1;
+        writeSession(sessionFile, cfg, "", cfg.maxCams);
+        lastSession.found = false;
+        home = false;
+        std::printf("[projet] ouverture : %s\n", path.c_str());
+    };
+    auto createProject = [&](const std::wstring& name, const Template* t) {
+        Settings s;
+        s.project = name;
+        if (t) {
+            s.scenes = t->scenes;
+            s.titles = t->titles;
+            s.trans = t->trans;
+            s.afv = t->afv;
+            if (!t->afv) s.audioFixed = L"CAM1";
+            s.logoOnStart = t->logo;
+            s.pro = t->pro;
+            if (!t->titles.empty()) { s.titleName = t->titles[0].name; s.titleRole = t->titles[0].role; }
+        } else {
+            s.titles.push_back({s.titleName, s.titleRole});
+        }
+        s.path = newProjectPath(projDir, name);
+        s.save();
+        openProject(s.path);
+    };
+    auto saveThumb = [&] {   // image PROGRAM réduite : vignette du projet à l'accueil
+        if (cfg.path.empty() || !thumbTex) return;
+        comp.clear(thumbTex.Get());
+        quad.draw(comp.program(), thumbTex.Get(), RECT{0, 0, 480, 270}, 1.f);
+        if (!savePicture(gpu, thumbTex.Get(), widen(cfg.path.substr(0, cfg.path.size() - 4) + ".png")))
+            std::printf("[projet] vignette impossible\n");
+        thumbs.erase(cfg.path);
+    };
+    auto goHome = [&] {
+        if (rec.active()) { say(L"Arrêtez l'enregistrement avant de revenir à l'accueil"); return; }
+        saveThumb();
+        cfg.save();
+        DeleteFileW(widen(sessionFile).c_str());
+        cfg = Settings{};
+        home = true;
+        chromeDirty = true;
+        projects = listProjects(projDir);
+        loadThumbs();
+    };
+
+    int sessionTick = 0;
+    // --- chaque seconde : statistiques, tally répété (une caméra qui se reconnecte retrouve son état)
+    auto perSecond = [&] {
+        const auto now = std::chrono::steady_clock::now();
+        if (now >= nextStats) {
+            nextStats = now + std::chrono::seconds(1);
+            cpu = cpuPercent();
+            if (++stageFrames % 5 == 0) {
+                std::printf("[profil] ms/image : program %.1f · audio %.1f · décor %.1f ms × %d · vidéos+étiquettes %.1f · affichage %.1f · retards %lld\n",
+                            stageMs[4] / 150, stageMs[5] / 150, chromeCount ? stageMs[6] / chromeCount : 0.0, chromeCount, stageMs[8] / 150, stageMs[7] / 150, static_cast<long long>(lateFrames));
+                chromeCount = 0;
+                std::fill(std::begin(stageMs), std::end(stageMs), 0.0);
+            }
+            const double t = std::chrono::duration<double>(now - t0).count();
+            sendTally();
+            std::lock_guard<std::mutex> lk(reg.mu);
+            for (auto& c : reg.cams) {
+                if (c.main) { c.stats = c.main->snapshot(); c.rttMs = parseRtt(c.stats.transport); }
+                if (c.proxy) c.proxy->snapshot();
+                if (csv.is_open() && !c.media)
+                    csv << t << ",\"" << c.id << "\"," << c.stats.decodeFps << ',' << c.stats.inputMbps << ',' << c.stats.ccErrors << ','
+                        << c.rttMs << ',' << c.stats.arrivalLagMs << ',' << (rec.active() ? 1 : 0) << '\n';
+            }
+            if (!home) {
+                int cn = 0;
+                for (auto& c : reg.cams) cn += !c.media;
+                if (cn > cfg.maxCams) { cfg.maxCams = cn; cfg.save(); }
+                if (++sessionTick % 30 == 0) writeSession(sessionFile, cfg, rec.active() ? rec.path : "", cfg.maxCams);   // signe de vie
+            }
+            if (csv.is_open()) csv.flush();
+        }
     };
 
     std::thread watchdog([] {
@@ -906,6 +1316,188 @@ int main(int argc, char** argv) {
         const int shown = std::min<int>(n, int(tiles.size()) - (proMode ? 0 : 1));
         const RECT addTile = proMode ? kPAddSource : tiles[size_t(std::min<int>(n, int(tiles.size()) - 1))];
         const int audioIdx = !n ? -1 : (cfg.afv ? pgm : std::max(0, indexByName(cfg.audioFixed) < 0 ? pgm : indexByName(cfg.audioFixed)));
+
+        // ================================================ ACCUEIL (maquette 01)
+        if (home) {
+            for (auto& c : cams) if (c.main) c.main->takeAudio();   // les caméras restent connectées ; leur son est ignoré ici
+            const int top0 = lastSession.found ? 232 : 116;         // ligne « Bonsoir… »
+            const int tplTop = top0 + 144;
+            const int recTop = showAll ? top0 + 144 : top0 + 144 + 244 + 56;
+            const size_t recentMax = std::min<size_t>(projects.size(), showAll ? 8 : 4);
+            const RECT bImport{712, top0 + 12, 934, top0 + 68}, bOpen{946, top0 + 12, 1160, top0 + 68}, bNew{1172, top0 + 12, 1420, top0 + 68};
+            const RECT bIgnore{1000, 130, 1114, 186}, bResume{1126, 130, 1404, 186};
+            const RECT bAll{1240, recTop - 40, 1420, recTop - 8}, bRetest{1474, 808, 1740, 852};
+            const auto& tpls = templates();
+
+            for (const Ev& e : std::exchange(gEvents, {})) {
+                chromeDirty = true;
+                if (e.type != Ev::Down || !home) continue;
+                const int x = e.x, y = e.y;
+                if (lastSession.found && inside(bIgnore, x, y)) { DeleteFileW(widen(sessionFile).c_str()); lastSession.found = false; }
+                else if (lastSession.found && inside(bResume, x, y)) openProject(lastSession.project);
+                else if (inside(bNew, x, y)) createProject(uniqueName(L"Nouveau projet"), nullptr);
+                else if (inside(bImport, x, y)) say(L"Import .zupack : prochaine version");
+                else if (inside(bOpen, x, y)) {
+                    const std::wstring f = pickFile(hwnd, L"Projets Zu (*.txt)\0*.txt\0", L"Ouvrir un projet Zu");
+                    if (!f.empty()) openProject(narrow(f));
+                }
+                else if (inside(kHFr, x, y)) say(L"Langue : français (anglais dans une prochaine version)");
+                else if (inside(kHGear, x, y)) say(L"Réglages, appareils & rôles : prochaine version");
+                else if (!projects.empty() && inside(bAll, x, y)) showAll = !showAll;
+                else if (inside(roleRect(1), x, y)) say(L"Mode Monitor : prochaine version");
+                else if (inside(roleRect(2), x, y)) say(L"Mode Télécommande : prochaine version");
+                else if (inside(bRetest, x, y)) { hw = detectHardware(gpu, opt.outDir, ip); say(L"Test matériel relancé"); }
+                else {
+                    if (!showAll)
+                        for (size_t i = 0; i < tpls.size(); ++i)
+                            if (inside(tplRect(int(i), tplTop), x, y)) { createProject(uniqueName(tpls[i].name), &tpls[i]); break; }
+                    for (size_t i = 0; i < recentMax && home; ++i)
+                        if (inside(recentRect(int(i), recTop), x, y)) openProject(projects[i].path);
+                }
+            }
+            if (!home) continue;   // un projet vient de s'ouvrir : la régie s'affiche à l'image suivante
+
+            if (chromeDirty || gFrameNo % 15 == 0) {
+                chromeDirty = false;
+                ui.begin();
+                ui.clear(Color{0.035f, 0.04f, 0.05f, 1.f});
+                // barre du haut
+                ui.text(L"ZU", rf(38, 0, 120, 84), Font::Title, colors::text);
+                ui.text(L"Régie vidéo multicaméra", rf(124, 0, 700, 84), Font::Body, colors::dim);
+                if (std::chrono::steady_clock::now() < statusUntil) ui.text(status, rf(620, 0, 1240, 84), Font::Small, amber, Align::Center);
+                ui.text(L"v0.3.1 · " + hw.windows + L" · " + hw.host, rf(1100, 0, 1680, 84), Font::Mono, colors::dim, Align::Right);
+                button(kHFr, L"FR", btn, colors::text);
+                button(kHGear, L"⚙", btn, colors::text, Font::Large);
+                ui.fill(rf(0, 84, W, 85), line);
+
+                // production interrompue
+                if (lastSession.found) {
+                    const RECT b{38, 108, 1420, 208};
+                    ui.fill(rf(b), Color{0.17f, 0.12f, 0.035f}, 12);
+                    ui.frame(rf(b), Color{0.55f, 0.38f, 0.08f}, 1.5f, 12);
+                    ui.text(L"⚠", rf(56, 108, 110, 208), Font::Large, amber, Align::Center);
+                    ui.text(L"Production interrompue détectée", rf(120, 116, 990, 150), Font::Button, amber);
+                    std::wstring d = L"« " + lastSession.name + L" » · fermée de façon inattendue il y a " + std::to_wstring(lastSession.minutesAgo) + L" min · " +
+                                     std::to_wstring(lastSession.cams) + L" caméra" + (lastSession.cams > 1 ? L"s" : L"") + L" connue" + (lastSession.cams > 1 ? L"s" : L"");
+                    if (lastSession.recMo > 0) d += fmt(L" · enregistrement récupérable (%.0f Mo)", lastSession.recMo);
+                    ui.textBlock(d, rf(120, 150, 990, 204), Font::Body, Color{0.95f, 0.88f, 0.75f});
+                    button(bIgnore, L"Ignorer", btn, colors::text);
+                    button(bResume, L"Reprendre la production", amber, Color{0.1f, 0.07f, 0.02f}, Font::Button, amber);
+                }
+
+                // accueil
+                SYSTEMTIME st;
+                GetLocalTime(&st);
+                ui.text(st.wHour >= 18 || st.wHour < 5 ? L"Bonsoir. Que produisons-nous ?" : L"Bonjour. Que produisons-nous ?",
+                        rf(38, float(top0), 710, float(top0) + 56), Font::Title, colors::text);
+                ui.text(L"Créez un projet vierge, partez d'un modèle ou rouvrez une production.", rf(38, float(top0) + 58, 760, float(top0) + 92), Font::Body, colors::dim);
+                button(bImport, L"Importer un .zupack", btn, colors::text);
+                button(bOpen, L"Ouvrir un projet…", btn, colors::text);
+                button(bNew, L"+  Nouveau projet", blue, colors::text, Font::Button, blue);
+
+                if (!showAll) {
+                    label(L"MODÈLES DE PRODUCTION", 38, float(tplTop) - 34);
+                    for (size_t i = 0; i < tpls.size(); ++i) {
+                        const RECT r = tplRect(int(i), tplTop);
+                        card(r);
+                        ui.text(tpls[i].name, rf(float(r.left) + 22, float(r.top) + 10, float(r.right) - 12, float(r.top) + 46), Font::Normal, colors::text);
+                        ui.textBlock(tpls[i].desc, rf(float(r.left) + 22, float(r.top) + 50, float(r.right) - 14, float(r.bottom) - 6), Font::Small, colors::dim);
+                    }
+                }
+                label(L"PROJETS RÉCENTS", 38, float(recTop) - 34);
+                if (!projects.empty()) ui.text(showAll ? L"Réduire" : L"Tout afficher (" + std::to_wstring(projects.size()) + L")", rf(bAll), Font::Body, blue, Align::Right);
+                if (projects.empty())
+                    ui.text(L"Aucun projet pour l'instant : choisissez un modèle ou « Nouveau projet ».", rf(38, float(recTop), 1420, float(recTop) + 40), Font::Body, colors::dim);
+                for (size_t i = 0; i < recentMax; ++i) {
+                    const RECT r = recentRect(int(i), recTop);
+                    const auto& p = projects[i];
+                    card(r);
+                    ui.fill(rf(float(r.left) + 1, float(r.top) + 1, float(r.right) - 1, float(r.top) + 188), Color{0.13f, 0.14f, 0.17f}, 11);
+                    ui.text(L"ZU", rf(float(r.left), float(r.top), float(r.right), float(r.top) + 188), Font::Huge, Color{0.2f, 0.21f, 0.25f}, Align::Center);
+                    ui.text(p.name, rf(float(r.left) + 20, float(r.top) + 194, float(r.right) - 12, float(r.top) + 226), Font::Normal, colors::text);
+                    std::wstring info = friendlyDate(p.opened);
+                    if (p.cams) info += L" · " + std::to_wstring(p.cams) + L" caméra" + (p.cams > 1 ? L"s" : L"");
+                    info += p.pro ? L" · Pro" : L" · Simple";
+                    ui.text(info, rf(float(r.left) + 20, float(r.top) + 226, float(r.right) - 12, float(r.top) + 254), Font::Small, colors::dim);
+                }
+
+                // rôle de ce PC
+                card(RECT{1452, 104, 1882, 494});
+                label(L"RÔLE DE CE PC", 1474, 112);
+                static const wchar_t* roles[3][2] = {{L"Régie", L"Mixer, enregistrer, diffuser"},
+                                                     {L"Monitor", L"Afficher le programme d'une régie"},
+                                                     {L"Télécommande", L"Piloter une régie selon ses droits"}};
+                for (int i = 0; i < 3; ++i) {
+                    const RECT r = roleRect(i);
+                    ui.fill(rf(r), i == 0 ? blueDeep : Color{0.07f, 0.075f, 0.09f}, 10);
+                    ui.frame(rf(r), i == 0 ? blue : line, 1.5f, 10);
+                    const float cx = float(r.left) + 36, cy = float(r.top + r.bottom) / 2;
+                    if (i == 2) {
+                        for (int k = 0; k < 4; ++k) ui.frame(rf(cx - 14 + (k % 2) * 16, cy - 14 + (k / 2) * 16, cx - 2 + (k % 2) * 16, cy - 2 + (k / 2) * 16), colors::text, 2, 2);
+                    } else {
+                        ui.frame(rf(cx - 16, cy - 12, cx + 16, cy + 10), i == 0 ? blue : colors::text, 2.5f, 3);
+                        if (i == 0) ui.fill(rf(cx - 7, cy + 14, cx + 7, cy + 16), blue);
+                        else ui.fill(rf(cx - 9, cy - 3, cx + 1, cy - 1), colors::text);
+                    }
+                    ui.text(roles[i][0], rf(float(r.left) + 72, float(r.top) + 8, float(r.right) - 90, float(r.top) + 44), Font::Normal, colors::text);
+                    ui.text(roles[i][1], rf(float(r.left) + 72, float(r.top) + 44, float(r.right) - 12, float(r.bottom) - 8), Font::Small, colors::dim);
+                    if (i == 0) ui.text(L"ACTIF", rf(float(r.right) - 100, float(r.top) + 8, float(r.right) - 16, float(r.top) + 44), Font::Mono, blue, Align::Right);
+                }
+                ui.textBlock(L"Le mode Caméra est disponible dans l'application Android Zu Camera.", rf(1474, 436, 1864, 490), Font::Small, colors::dim);
+
+                // capacités détectées
+                card(RECT{1452, 510, 1882, 866});
+                label(L"CAPACITÉS DÉTECTÉES", 1474, 520);
+                const std::pair<const wchar_t*, const std::wstring*> rows[6] = {
+                    {L"GPU", &hw.gpu}, {L"Encodeur", &hw.encoder}, {L"Décodage", &hw.decoder},
+                    {L"Réseau", &hw.network}, {L"Écrans", &hw.screens}, {L"Disque", &hw.disk}};
+                for (int i = 0; i < 6; ++i) {
+                    const float y = 556.f + float(i) * 36;
+                    ui.text(rows[i].first, rf(1474, y, 1580, y + 34), Font::Body, colors::dim);
+                    ui.text(*rows[i].second, rf(1580, y, 1872, y + 34), Font::Small, colors::text);
+                }
+                ui.textBlock(L"Mesuré au démarrage ; confirmé pendant la production.", rf(1474, 774, 1864, 806), Font::Small, colors::dim);
+                button(bRetest, L"Relancer le test matériel", btn, colors::text);
+
+                // réseau de production
+                card(RECT{1452, 882, 1882, 1066});
+                label(L"RÉSEAU DE PRODUCTION", 1474, 892);
+                int connected = 0;
+                for (auto& c : cams) connected += !c.media && c.main && c.main->isConnected();
+                ui.dot(1482, 937, 7, green);
+                ui.text(L"Prêt — ports " + portsText + L" ouverts", rf(1498, 920, 1872, 954), Font::Body, colors::text);
+                ui.text(L"Découverte active · " + std::to_wstring(connected) + (connected > 1 ? L" caméras connectées" : L" caméra connectée"), rf(1498, 954, 1872, 984), Font::Small, colors::dim);
+                ui.textBlock(hw.network.find(L"Wi-Fi") != std::wstring::npos
+                                 ? L"Conseil : brancher la régie en Ethernet sur un routeur Wi-Fi dédié, bande 5 GHz."
+                                 : L"Conseil : routeur Wi-Fi dédié, bande 5 GHz, pour les téléphones.",
+                             rf(1474, 992, 1864, 1060), Font::Small, colors::dim);
+                ui.end();
+            }
+            gpu.ctx->CopyResource(uiTex.Get(), chromeTex.Get());
+            for (size_t i = 0; i < recentMax; ++i) {   // vignettes des projets récents
+                auto it = thumbs.find(projects[i].path);
+                if (it == thumbs.end()) continue;
+                const RECT r = recentRect(int(i), recTop);
+                quad.draw(it->second.texture.Get(), uiTex.Get(), RECT{r.left + 1, r.top + 1, r.right - 1, r.top + 188}, 1.f);
+            }
+            over.begin();
+            for (size_t i = 0; i < recentMax; ++i) {
+                if (!thumbs.count(projects[i].path)) continue;
+                const RECT r = recentRect(int(i), recTop);
+                over.fill(rf(float(r.left) + 1, float(r.top) + 150, float(r.right) - 1, float(r.top) + 188), Color{0, 0, 0, 0.55f});
+                over.text(projects[i].name, rf(float(r.left) + 14, float(r.top) + 150, float(r.right) - 10, float(r.top) + 188), Font::Label, colors::text);
+            }
+            over.end();
+            {
+                ComPtr<ID3D11Texture2D> back;
+                swap->GetBuffer(0, IID_PPV_ARGS(&back));
+                gpu.ctx->CopyResource(back.Get(), uiTex.Get());
+                swap->Present(1, 0);
+            }
+            perSecond();
+            continue;
+        }
+
 
         mark(1);
         gStage = 2;
@@ -974,6 +1566,7 @@ int main(int argc, char** argv) {
                 const int prevFocus = focus;
                 focus = 0;
                 if (prevFocus) cfg.save();
+                if (inside(kHomeBtn, x, y)) { goHome(); if (home) break; continue; }
                 if (inside(kModeSimple, x, y)) { cfg.pro = false; cfg.save(); continue; }
                 if (inside(kModePro, x, y)) { cfg.pro = true; cfg.save(); continue; }
                 if (inside(kProject, x, y)) { focus = 3; continue; }
@@ -1275,41 +1868,6 @@ int main(int argc, char** argv) {
         if (redraw) {
         ui.begin();
         ui.clear(Color{0.035f, 0.04f, 0.05f, 1.f});
-        auto card = [&](const RECT& r) {
-            ui.fill(rf(r), ui_colors::card, 12);
-            ui.frame(rf(r), line, 1.5f, 12);
-        };
-        auto button = [&](const RECT& r, const std::wstring& s, Color bg, Color fg, Font f = Font::Button, Color border = line) {
-            ui.fill(rf(r), bg, 9);
-            ui.frame(rf(r), border, 1.5f, 9);
-            ui.text(s, rf(r), f, fg, Align::Center);
-        };
-        auto label = [&](const std::wstring& s, float x, float y, float w = 600, Color c = colors::dim) {
-            ui.text(s, rf(x, y, x + w, y + 26), Font::Label, c);
-        };
-        auto field = [&](const RECT& r, const std::wstring& s, bool f, Font font = Font::Body) {
-            ui.fill(rf(r), ui_colors::field, 8);
-            ui.frame(rf(r), f ? blue : line, f ? 2.f : 1.5f, 8);
-            ui.text(s + (f ? L"|" : L""), rf(float(r.left) + 14, float(r.top), float(r.right) - 10, float(r.bottom)), font, colors::text);
-        };
-        auto pill = [&](float x, float y, float w, float h, const std::wstring& s, Color bg, Color fg, Color border) {
-            ui.fill(rf(x, y, x + w, y + h), bg, 7);
-            ui.frame(rf(x, y, x + w, y + h), border, 1.5f, 7);
-            ui.text(s, rf(x, y, x + w, y + h), Font::Mono, fg, Align::Center);
-        };
-        auto badge = [&](float x, float y, const wchar_t* s, Color bg) {
-            const float w = ui.measure(s, Font::Mono) + 18;
-            ui.fill(rf(x, y, x + w, y + 28), bg, 4);
-            ui.text(s, rf(x, y, x + w, y + 28), Font::Mono, colors::text, Align::Center);
-        };
-        auto meterV = [&](float x, float top, float bottom, float db) {   // barre verticale -60..0 dBFS
-            ui.fill(rf(x, top, x + 10, bottom), Color{0.03f, 0.035f, 0.04f}, 2);
-            const float v = std::clamp((db + 60.f) / 60.f, 0.f, 1.f);
-            if (v <= 0) return;
-            const float y = bottom - (bottom - top) * v;
-            ui.fill(rf(x, y, x + 10, bottom), db > -6 ? red : db > -18 ? amber : green, 2);
-        };
-        auto dbText = [](float db) { return db <= -59.f ? std::wstring(L"-∞") : fmt(L"%.1f", db); };
 
         // barre du haut
         const auto secsRec = rec.active() ? std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - rec.started).count() : 0;
@@ -1640,32 +2198,16 @@ int main(int argc, char** argv) {
         mark(7);
         gStage = 8;
         // --- chaque seconde : statistiques, tally répété (une caméra qui se reconnecte retrouve son état)
-        const auto now = std::chrono::steady_clock::now();
-        if (now >= nextStats) {
-            nextStats = now + std::chrono::seconds(1);
-            cpu = cpuPercent();
-            if (++stageFrames % 5 == 0) {
-                std::printf("[profil] ms/image : program %.1f · audio %.1f · décor %.1f ms × %d · vidéos+étiquettes %.1f · affichage %.1f · retards %lld\n",
-                            stageMs[4] / 150, stageMs[5] / 150, chromeCount ? stageMs[6] / chromeCount : 0.0, chromeCount, stageMs[8] / 150, stageMs[7] / 150, static_cast<long long>(lateFrames));
-                chromeCount = 0;
-                std::fill(std::begin(stageMs), std::end(stageMs), 0.0);
-            }
-            const double t = std::chrono::duration<double>(now - t0).count();
-            sendTally();
-            std::lock_guard<std::mutex> lk(reg.mu);
-            for (auto& c : reg.cams) {
-                if (c.main) { c.stats = c.main->snapshot(); c.rttMs = parseRtt(c.stats.transport); }
-                if (c.proxy) c.proxy->snapshot();
-                if (csv.is_open() && !c.media)
-                    csv << t << ",\"" << c.id << "\"," << c.stats.decodeFps << ',' << c.stats.inputMbps << ',' << c.stats.ccErrors << ','
-                        << c.rttMs << ',' << c.stats.arrivalLagMs << ',' << (rec.active() ? 1 : 0) << '\n';
-            }
-            if (csv.is_open()) csv.flush();
-        }
+        perSecond();
     }
 
     std::printf("Arrêt...\n");
-    cfg.save();
+    if (!home) {   // fermeture propre : vignette, réglages, plus de session « interrompue »
+        rec.stop();
+        saveThumb();
+        cfg.save();
+        DeleteFileW(widen(sessionFile).c_str());
+    }
     rec.stop();
     beacon.stop();
     for (auto& l : listeners) l->stop();

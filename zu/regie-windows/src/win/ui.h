@@ -41,6 +41,7 @@ public:
     void text(const std::wstring& s, D2D1_RECT_F r, Font f, Color c, Align a = Align::Left);
     void dot(float x, float y, float radius, Color c);
     float measure(const std::wstring& s, Font f);   // largeur du texte en pixels
+    void textBlock(const std::wstring& s, D2D1_RECT_F r, Font f, Color c);   // texte sur plusieurs lignes, en haut à gauche
 
 private:
     IDWriteTextFormat* format(Font f);

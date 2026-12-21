@@ -5,7 +5,9 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstring>
 #include <cwctype>
+#include <vector>
 
 namespace zu {
 
@@ -147,6 +149,47 @@ void VideoFileSource::run() {
         f->pts90k = ts * 9 / 1000;
         publish(std::move(f));
     }
+}
+
+}  // namespace zu
+
+namespace zu {
+
+bool savePicture(GpuContext& gpu, ID3D11Texture2D* src, const std::wstring& path) {
+    D3D11_TEXTURE2D_DESC d{};
+    src->GetDesc(&d);
+    d.Usage = D3D11_USAGE_STAGING;
+    d.BindFlags = 0;
+    d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    d.MiscFlags = 0;
+    ComPtr<ID3D11Texture2D> staging;
+    if (FAILED(gpu.device->CreateTexture2D(&d, nullptr, &staging))) return false;
+    gpu.ctx->CopyResource(staging.Get(), src);
+    D3D11_MAPPED_SUBRESOURCE m{};
+    if (FAILED(gpu.ctx->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &m))) return false;
+    std::vector<uint8_t> px(size_t(d.Width) * d.Height * 4);
+    for (UINT y = 0; y < d.Height; ++y) {
+        const uint8_t* row = static_cast<const uint8_t*>(m.pData) + size_t(y) * m.RowPitch;
+        uint8_t* out = px.data() + size_t(y) * d.Width * 4;
+        std::memcpy(out, row, size_t(d.Width) * 4);
+        for (UINT x = 0; x < d.Width; ++x) out[x * 4 + 3] = 255;   // vignette opaque
+    }
+    gpu.ctx->Unmap(staging.Get(), 0);
+
+    ComPtr<IWICImagingFactory> wic;
+    ComPtr<IWICStream> stream;
+    ComPtr<IWICBitmapEncoder> enc;
+    ComPtr<IWICBitmapFrameEncode> frame;
+    if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic))) ||
+        FAILED(wic->CreateStream(&stream)) || FAILED(stream->InitializeFromFilename(path.c_str(), GENERIC_WRITE)) ||
+        FAILED(wic->CreateEncoder(GUID_ContainerFormatPng, nullptr, &enc)) || FAILED(enc->Initialize(stream.Get(), WICBitmapEncoderNoCache)) ||
+        FAILED(enc->CreateNewFrame(&frame, nullptr)) || FAILED(frame->Initialize(nullptr)) || FAILED(frame->SetSize(d.Width, d.Height)))
+        return false;
+    WICPixelFormatGUID fmt = GUID_WICPixelFormat32bppBGRA;
+    if (FAILED(frame->SetPixelFormat(&fmt)) || fmt != GUID_WICPixelFormat32bppBGRA ||
+        FAILED(frame->WritePixels(d.Height, d.Width * 4, UINT(px.size()), px.data())) || FAILED(frame->Commit()) || FAILED(enc->Commit()))
+        return false;
+    return true;
 }
 
 }  // namespace zu

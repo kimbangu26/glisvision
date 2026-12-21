@@ -80,6 +80,16 @@ void Ui::dot(float x, float y, float radius, Color c) {
     rt_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(x, y), radius, radius), brush(c));
 }
 
+void Ui::textBlock(const std::wstring& s, D2D1_RECT_F r, Font f, Color c) {
+    auto* fmt = format(f);
+    fmt->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+    fmt->SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
+    fmt->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+    rt_->DrawText(s.c_str(), UINT32(s.size()), fmt, r, brush(c), D2D1_DRAW_TEXT_OPTIONS_CLIP);
+    fmt->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+    fmt->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+}
+
 float Ui::measure(const std::wstring& s, Font f) {
     ComPtr<IDWriteTextLayout> l;
     if (FAILED(dwrite_->CreateTextLayout(s.c_str(), UINT32(s.size()), format(f), 10000.f, 200.f, &l))) return 0;
