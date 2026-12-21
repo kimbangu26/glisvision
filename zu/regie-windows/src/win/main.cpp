@@ -47,6 +47,8 @@
 #include <shellapi.h>
 #include <shlobj.h>
 #include <timeapi.h>
+#include <mmsystem.h>
+#include <dxgi1_4.h>
 
 using namespace zu;
 
@@ -402,6 +404,7 @@ struct Camera {
     bool replay = false;      // lecteur Instant Replay
     std::wstring path;        // médias : fichier
     SourceStats stats;        // flux principal, mis à jour chaque seconde
+    SourceStats proxyStats;   // flux proxy
     double rttMs = -1;
 };
 
@@ -848,7 +851,7 @@ HWND createWindow() {
     RegisterClassW(&wc);
     RECT r{0, 0, W * 2 / 3, H * 2 / 3};
     AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
-    return CreateWindowExW(WS_EX_ACCEPTFILES, L"ZuRegie", L"Zu Régie v0.3.9", WS_OVERLAPPEDWINDOW | WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT,
+    return CreateWindowExW(WS_EX_ACCEPTFILES, L"ZuRegie", L"Zu Régie v0.3.10", WS_OVERLAPPEDWINDOW | WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT,
                            r.right - r.left, r.bottom - r.top, nullptr, nullptr, wc.hInstance, nullptr);
 }
 
@@ -1427,6 +1430,20 @@ const RECT kGKeys{360, 300, 700, 348};
 const int kBitrates[5] = {6000, 8000, 12000, 16000, 20000};
 const int kLatencies[6] = {80, 120, 200, 300, 500, 800};
 
+// --- écran Supervision & calibration (maquette 09)
+const RECT kSupBtn{1240, 12, 1288, 48};     // bouton « supervision » dans la barre de la régie
+const RECT kVExport{1640, 14, 1906, 62};
+const RECT kVTable{12, 152, 1908, 452};
+constexpr int kVRows = 6;
+const RECT kVRegie{12, 464, 1230, 1068};
+RECT supTile(int i) { const int x = 30 + (i % 5) * 238, y = 498 + (i / 5) * 120; return RECT{x, y, x + 226, y + 108}; }
+const RECT kVChart{30, 776, 1212, 1052};
+const RECT kVCal{1242, 464, 1908, 776};
+const RECT kVFlash{1260, 500, 1500, 624};
+const RECT kVLat{1260, 632, 1572, 716}, kVAv{1584, 632, 1896, 716};
+const RECT kVCalCam{1260, 724, 1500, 764}, kVCalRun{1510, 724, 1740, 764}, kVCalApply{1750, 724, 1896, 764};
+const RECT kVLog{1242, 788, 1908, 1068};
+
 struct PendView { std::string key, ip, caps, stat; std::wstring model, cam; int count = 0; };
 
 double cpuPercent() {   // charge du processeur depuis l'appel précédent
@@ -1488,7 +1505,7 @@ int main(int argc, char** argv) {
 
     GpuContext gpu;
     if (!gpu.init(opt.adapter)) return fatal(L"Aucun GPU Direct3D 11 avec décodage vidéo.");
-    std::printf("Zu Régie v0.3.9 — GPU : %s\n", gpu.adapterName.c_str());
+    std::printf("Zu Régie v0.3.10 — GPU : %s\n", gpu.adapterName.c_str());
     Compositor comp;
     if (!comp.init(gpu, W, H)) return fatal(L"Initialisation du compositeur impossible.");
     auto uiTex = comp.createBgra(), mixA = comp.createBgra(), mixB = comp.createBgra(), titleTex = comp.createBgra(),
@@ -1753,7 +1770,26 @@ int main(int argc, char** argv) {
     auto nextFrame = t0;
     auto nextStats = t0;
 
-    auto say = [&](const std::wstring& s) { status = s; statusUntil = std::chrono::steady_clock::now() + std::chrono::seconds(5); };
+    // Journal des événements (maquette 09) : messages de la régie, transitions, mesures.
+    struct EventLine { std::wstring t, s; bool warn = false; };
+    std::deque<EventLine> events;
+    std::map<std::string, std::deque<float>> lagHist;   // retard à l'arrivée par caméra, une valeur par seconde
+    auto logEvent = [&](const std::wstring& s, bool warn = false) {
+        if (!events.empty() && events.front().s == s) return;
+        SYSTEMTIME st;
+        GetLocalTime(&st);
+        wchar_t b[16];
+        swprintf(b, 16, L"%02u:%02u:%02u", st.wHour, st.wMinute, st.wSecond);
+        events.push_front({b, s, warn});
+        if (events.size() > 500) events.pop_back();
+    };
+    auto say = [&](const std::wstring& s) {
+        status = s;
+        statusUntil = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        const bool warn = s.find(L"coupée") != std::wstring::npos || s.find(L"Perte") != std::wstring::npos || s.find(L"impossible") != std::wstring::npos ||
+                          s.find(L"refusé") != std::wstring::npos || s.find(L"illisible") != std::wstring::npos;
+        logEvent(s, warn);
+    };
 
     // Tally : PGM (rouge) à l'antenne, PVW (vert) en préparation (mode Pro), OFF aux autres.
     auto sendTally = [&] {
@@ -1779,6 +1815,11 @@ int main(int argc, char** argv) {
     };
     auto finishTransition = [&] {
         if (tr.to >= 0) {
+            {
+                std::lock_guard<std::mutex> lk(reg.mu);
+                if (tr.from >= 0 && tr.from < int(reg.cams.size()) && tr.to < int(reg.cams.size()))
+                    logEvent(std::wstring(tr.type >= 0 && tr.type < kTransCount ? kTransNames[tr.type] : L"AUTO") + L" " + reg.cams[size_t(tr.from)].name + L" → " + reg.cams[size_t(tr.to)].name);
+            }
             const int old = pgm;
             pgm = tr.to;
             if (cfg.pro && tr.to == pvw) pvw = old;   // Pro : PREVIEW reçoit l'ancien PROGRAM
@@ -2005,6 +2046,42 @@ int main(int argc, char** argv) {
         cfg.titles = rows;
         cfg.save();
         say(std::to_wstring(rows.size()) + L" titres importés");
+    };
+    // ------------------------------------------------ supervision & calibration (maquette 09)
+    bool supView = false;
+    std::string calCam;                       // caméra mesurée
+    bool calRun = false;
+    auto calT0 = std::chrono::steady_clock::now();
+    std::vector<double> calVid, calAud;       // retards mesurés (ms) : flash vu dans l'image, bip entendu
+    std::deque<std::pair<double, float>> calLum;   // (instant, luminance moyenne) des 3 dernières secondes
+    bool calAbove = false, calAudAbove = false;
+    int calFlashNo = -1;
+    struct CalResult { double latMs = -1, avMs = -1; int flashes = 0, beeps = 0; };
+    std::map<std::string, CalResult> calRes;
+    ComPtr<ID3D11Texture2D> calTex, calStage[3];
+    double calStageT[3] = {};
+    int calRing = 0, calIssued = 0;
+    std::vector<uint8_t> beepWav;             // bip 1 kHz, 120 ms (PlaySound depuis la mémoire)
+    {
+        const int rate = 44100, ns = rate * 12 / 100;
+        auto put32 = [&](uint32_t v) { for (int k = 0; k < 4; ++k) beepWav.push_back(uint8_t(v >> (8 * k))); };
+        auto put16 = [&](uint16_t v) { beepWav.push_back(uint8_t(v)); beepWav.push_back(uint8_t(v >> 8)); };
+        for (char ch : std::string("RIFF")) beepWav.push_back(uint8_t(ch));
+        put32(uint32_t(36 + ns * 2));
+        for (char ch : std::string("WAVEfmt ")) beepWav.push_back(uint8_t(ch));
+        put32(16); put16(1); put16(1); put32(uint32_t(rate)); put32(uint32_t(rate * 2)); put16(2); put16(16);
+        for (char ch : std::string("data")) beepWav.push_back(uint8_t(ch));
+        put32(uint32_t(ns * 2));
+        for (int i = 0; i < ns; ++i) put16(uint16_t(int16_t(std::sin(2 * 3.14159265 * 1000 * i / rate) * 20000)));
+    }
+    auto median = [](std::vector<double> v) {
+        if (v.empty()) return -1.0;
+        std::sort(v.begin(), v.end());
+        return v[v.size() / 2];
+    };
+    auto parseLost = [](const std::string& t) {
+        const auto p = t.find("perdus ");
+        return p == std::string::npos ? -1 : std::atoi(t.c_str() + p + 7);
     };
     // ------------------------------------------------ réglages, appareils & rôles (maquette 13)
     bool setView = false;
@@ -2568,7 +2645,12 @@ int main(int argc, char** argv) {
                     if (const Device* d = pairing.find(c.key)) pushDevice(c, *d);
                 }
                 if (c.main) { c.stats = c.main->snapshot(); c.rttMs = parseRtt(c.stats.transport); }
-                if (c.proxy) c.proxy->snapshot();
+                if (c.proxy) c.proxyStats = c.proxy->snapshot();
+                if (!c.media && c.main) {   // Supervision : retard à l'arrivée, 10 dernières minutes
+                    auto& h = lagHist[c.id];
+                    h.push_back(c.stats.connected ? float(std::max(0.0, c.stats.arrivalLagMs)) : -1.f);
+                    if (h.size() > 600) h.pop_front();
+                }
                 if (csv.is_open() && !c.media)
                     csv << t << ",\"" << c.id << "\"," << c.stats.decodeFps << ',' << c.stats.inputMbps << ',' << c.stats.ccErrors << ','
                         << c.rttMs << ',' << c.stats.arrivalLagMs << ',' << (rec.active() ? 1 : 0) << '\n';
@@ -3025,7 +3107,7 @@ int main(int argc, char** argv) {
                 }
                 case 9: {
                     label(L"À PROPOS & LICENCES", 360, 96);
-                    ui.text(L"Zu Régie v0.3.9", rf(360, 130, 1372, 180), Font::Large, colors::text);
+                    ui.text(L"Zu Régie v0.3.10", rf(360, 130, 1372, 180), Font::Large, colors::text);
                     ui.text(L"GLIS VISION · régie multicaméra : téléphones Android en SRT, PC Windows en régie.", rf(360, 180, 1372, 214), Font::Body, colors::dim);
                     const wchar_t* lic[][2] = {{L"Haivision SRT (libsrt 1.5.4, sans chiffrement)", L"MPL 2.0"}, {L"Microsoft Media Foundation, Direct3D 11, Direct2D, DirectWrite", L"composants de Windows"},
                                                {L"LLVM libc++ (Zig)", L"Apache 2.0 avec exception LLVM"}, {L"Code Zu (muxeur TS, mélangeur, QR, interface)", L"GLIS VISION"}};
@@ -3149,7 +3231,7 @@ int main(int argc, char** argv) {
                 ui.text(L"ZU", rf(38, 0, 120, 84), Font::Title, colors::text);
                 ui.text(L"Régie vidéo multicaméra", rf(124, 0, 700, 84), Font::Body, colors::dim);
                 if (std::chrono::steady_clock::now() < statusUntil) ui.text(status, rf(620, 0, 1240, 84), Font::Small, amber, Align::Center);
-                ui.text(L"v0.3.9 · " + hw.windows + L" · " + hw.host, rf(1100, 0, 1680, 84), Font::Mono, colors::dim, Align::Right);
+                ui.text(L"v0.3.10 · " + hw.windows + L" · " + hw.host, rf(1100, 0, 1680, 84), Font::Mono, colors::dim, Align::Right);
                 button(kHFr, L"FR", btn, colors::text);
                 button(kHGear, L"⚙", btn, colors::text, Font::Large);
                 ui.fill(rf(0, 84, W, 85), line);
@@ -3294,6 +3376,65 @@ int main(int argc, char** argv) {
         if (!gEvents.empty()) chromeDirty = true;
         for (const Ev& e : std::exchange(gEvents, {})) {
             if (setView) { settingsEvent(e); continue; }
+            if (supView) {   // ------------------------------------------------ écran Supervision & calibration
+                if (e.type == Ev::Key && e.code == VK_ESCAPE) { if (calRun) calRun = false; else supView = false; chromeDirty = true; continue; }
+                if (e.type != Ev::Down) continue;
+                const int x = e.x, y = e.y;
+                if (inside(kSBack, x, y)) { supView = false; calRun = false; chromeDirty = true; continue; }
+                if (inside(kVExport, x, y)) {
+                    const std::wstring dir = widen(knownFolder(FOLDERID_Documents)) + L"\\Zu\\Journaux";
+                    SHCreateDirectoryExW(nullptr, dir.c_str(), nullptr);
+                    const std::wstring f = dir + L"\\" + cfg.project + L"_" + widen(stamp()) + L".txt";
+                    std::ofstream o(f.c_str(), std::ios::trunc);
+                    o << "Zu Régie — journal des événements, projet « " << narrow(cfg.project) << " »\n";
+                    for (auto it = events.rbegin(); it != events.rend(); ++it) o << narrow(it->t) << "  " << narrow(it->s) << "\n";
+                    o << "\nCaméras :\n";
+                    for (auto& c : cams) {
+                        if (c.media || !c.main) continue;
+                        o << narrow(c.name) << " : " << c.stats.width << "x" << c.stats.height << ", " << c.stats.decodeFps << " i/s, " << c.stats.inputMbps
+                          << " Mb/s, " << c.stats.transport << "\n";
+                        if (auto r = calRes.find(c.id); r != calRes.end())
+                            o << "  calibration : latence " << (r->second.latMs >= 0 ? std::to_string(int(r->second.latMs)) + " ms" : std::string("non mesurée")) << ", décalage A/V " << (r->second.avMs != -1 ? std::to_string(int(r->second.avMs)) + " ms" : std::string("non mesuré")) << "\n";
+                    }
+                    say(o ? L"Journal exporté : Documents\\Zu\\Journaux" : L"Export du journal impossible");
+                    continue;
+                }
+                std::vector<int> camIdx;
+                for (int i = 0; i < n; ++i) if (!cams[size_t(i)].media && cams[size_t(i)].main) camIdx.push_back(i);
+                if (inside(kVCalCam, x, y) && !calRun && !camIdx.empty()) {
+                    size_t k = 0;
+                    while (k < camIdx.size() && cams[size_t(camIdx[k])].id != calCam) ++k;
+                    calCam = cams[size_t(camIdx[k < camIdx.size() ? (k + 1) % camIdx.size() : 0])].id;
+                    continue;
+                }
+                if (inside(kVCalRun, x, y)) {
+                    if (calRun) { calRun = false; say(L"Mesure arrêtée"); continue; }
+                    if (indexById(cams, calCam) < 0) { if (camIdx.empty()) { say(L"Aucune caméra à mesurer"); continue; } calCam = cams[size_t(camIdx[0])].id; }
+                    calRun = true;
+                    calT0 = std::chrono::steady_clock::now();
+                    calVid.clear(); calAud.clear(); calLum.clear();
+                    calAbove = calAudAbove = false;
+                    calFlashNo = -1;
+                    calIssued = 0;
+                    logEvent(L"Calibration de " + cams[size_t(indexById(cams, calCam))].name + L" : mesure lancée (30 s)");
+                    continue;
+                }
+                if (inside(kVCalApply, x, y)) {
+                    const int ci = indexById(cams, calCam);
+                    auto r = calRes.find(calCam);
+                    if (ci < 0 || r == calRes.end() || r->second.avMs == -1) { say(L"Pas de décalage A/V mesuré pour cette caméra"); continue; }
+                    // son en avance sur l'image (décalage négatif) : on le retarde d'autant
+                    const int d = std::clamp(int(std::lround(-r->second.avMs)), 0, 500);
+                    mixCh(cams[size_t(ci)].name).s.delayMs = d;
+                    say(L"Décalage A/V de " + cams[size_t(ci)].name + L" : son retardé de " + std::to_wstring(d) + L" ms (mélangeur)");
+                    continue;
+                }
+                const int r0 = (y - 200) / 40;
+                if (y >= 200 && r0 >= 0 && r0 < kVRows && r0 < int(camIdx.size()) && x < 1900) {   // clic sur une ligne : caméra à calibrer
+                    if (!calRun) calCam = cams[size_t(camIdx[size_t(r0)])].id;
+                }
+                continue;
+            }
             if (repView) {   // ------------------------------------------------ écran Instant Replay
                 if (e.type == Ev::Drop || e.type == Ev::Char) continue;
                 double t0, t1;
@@ -3980,6 +4121,7 @@ int main(int argc, char** argv) {
                 if (inside(kMacBtn, x, y)) { macView = true; focus = 0; chromeDirty = true; continue; }
                 if (inside(kRepBtn, x, y)) { repView = true; focus = 0; chromeDirty = true; continue; }
                 if (inside(kSetBtn, x, y)) { setView = true; setSec = 0; focus = 0; checkFirewall(); continue; }
+                if ((!cfg.pro && inside(kSupBtn, x, y)) || (cfg.pro && inside(RECT{1692, 0, 1906, 60}, x, y))) { supView = true; focus = 0; chromeDirty = true; continue; }
                 if (cfg.pro && inside(RECT{1556, 12, 1686, 48}, x, y)) { outView = true; focus = 0; chromeDirty = true; scanHistory(); continue; }
                 if (inside(kModeSimple, x, y)) { cfg.pro = false; cfg.save(); continue; }
                 if (inside(kModePro, x, y)) { cfg.pro = true; cfg.save(); continue; }
@@ -4354,6 +4496,312 @@ int main(int argc, char** argv) {
 
         mark(5);
         gStage = 6;
+        if (supView) {   // ================================================ SUPERVISION & CALIBRATION (maquette 09)
+            const auto tnow = std::chrono::steady_clock::now();
+            std::vector<int> camIdx;
+            for (int i = 0; i < n; ++i) if (!cams[size_t(i)].media && cams[size_t(i)].main) camIdx.push_back(i);
+            if (indexById(cams, calCam) < 0 && !camIdx.empty()) calCam = cams[size_t(camIdx[0])].id;
+            const int ci = indexById(cams, calCam);
+            // ---- calibration : flash blanc une fois par seconde, bip au même instant ; on cherche le flash dans l'image reçue
+            const double ct = std::chrono::duration<double>(tnow - calT0).count();
+            bool flashOn = false;
+            if (calRun) {
+                if (ci < 0) calRun = false;
+                const int k = int(ct);
+                flashOn = ct - k < 0.2 && ct < 30;
+                if (k != calFlashNo && ct < 30) { calFlashNo = k; PlaySoundW(reinterpret_cast<LPCWSTR>(beepWav.data()), nullptr, SND_MEMORY | SND_ASYNC | SND_NODEFAULT); }
+                if (!calTex) {
+                    D3D11_TEXTURE2D_DESC d{};
+                    d.Width = 64; d.Height = 36; d.MipLevels = d.ArraySize = 1;
+                    d.Format = DXGI_FORMAT_B8G8R8A8_UNORM; d.SampleDesc.Count = 1;
+                    d.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+                    gpu.device->CreateTexture2D(&d, nullptr, &calTex);
+                    d.BindFlags = 0; d.Usage = D3D11_USAGE_STAGING; d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+                    for (auto& s : calStage) gpu.device->CreateTexture2D(&d, nullptr, &s);
+                }
+                auto onLum = [&](double t, float lum) {   // front montant de la luminance = flash reçu
+                    calLum.push_back({t, lum});
+                    while (!calLum.empty() && calLum.front().first < t - 3) calLum.pop_front();
+                    float lo = 255, hi = 0;
+                    for (auto& p : calLum) { lo = std::min(lo, p.second); hi = std::max(hi, p.second); }
+                    if (hi - lo < 6) return;
+                    const float up = lo + (hi - lo) * 0.6f, down = lo + (hi - lo) * 0.4f;
+                    if (!calAbove && lum > up) {
+                        calAbove = true;
+                        const double ph = (t - std::floor(t)) * 1000;   // le flash part à chaque seconde pleine
+                        if (t > 1 && ph < 950) calVid.push_back(ph);
+                    } else if (calAbove && lum < down) calAbove = false;
+                };
+                if (calTex && ci >= 0) {
+                    if (calIssued >= 3) {   // lecture de l'image copiée il y a 3 images (pas d'attente du GPU)
+                        D3D11_MAPPED_SUBRESOURCE m{};
+                        if (SUCCEEDED(gpu.ctx->Map(calStage[calRing].Get(), 0, D3D11_MAP_READ, 0, &m))) {
+                            double sum = 0;
+                            for (int yy = 0; yy < 36; ++yy) {
+                                const uint8_t* row = static_cast<const uint8_t*>(m.pData) + size_t(yy) * m.RowPitch;
+                                for (int xx = 0; xx < 64; ++xx) sum += 0.114 * row[xx * 4] + 0.587 * row[xx * 4 + 1] + 0.299 * row[xx * 4 + 2];
+                            }
+                            gpu.ctx->Unmap(calStage[calRing].Get(), 0);
+                            onLum(calStageT[calRing], float(sum / (64 * 36)));
+                        }
+                    }
+                    comp.clear(mixA.Get());
+                    if (pgmFrames[size_t(ci)]) comp.blit(*pgmFrames[size_t(ci)], mixA.Get(), RECT{0, 0, W, H});
+                    quad.draw(mixA.Get(), calTex.Get(), RECT{0, 0, 64, 36}, 1.f);
+                    gpu.ctx->CopyResource(calStage[calRing].Get(), calTex.Get());
+                    calStageT[calRing] = ct;
+                    calRing = (calRing + 1) % 3;
+                    ++calIssued;
+                }
+                if (MixerInput* mi = ci >= 0 ? mixer.find(narrow(cams[size_t(ci)].name)) : nullptr) {   // bip entendu par le micro de la caméra
+                    if (!calAudAbove && mi->inDb > -30) {
+                        calAudAbove = true;
+                        const double ph = (ct - std::floor(ct)) * 1000;
+                        if (ct > 1 && ph < 950) calAud.push_back(ph);
+                    } else if (calAudAbove && mi->inDb < -42) calAudAbove = false;
+                }
+                if (ct >= 31) {   // fin : médianes
+                    calRun = false;
+                    CalResult r;
+                    r.flashes = int(calVid.size());
+                    r.beeps = int(calAud.size());
+                    if (calVid.size() >= 5) r.latMs = median(calVid);
+                    if (calVid.size() >= 5 && calAud.size() >= 5) r.avMs = median(calAud) - median(calVid);
+                    calRes[calCam] = r;
+                    const std::wstring nm = cams[size_t(ci)].name;
+                    if (r.latMs < 0) logEvent(L"Calibration de " + nm + L" : flash non détecté (" + std::to_wstring(r.flashes) + L" vus) — cadrez le carré blanc", true);
+                    else logEvent(L"Calibration de " + nm + wfmt(L" : latence %.0f ms", r.latMs) + (r.avMs != -1 ? wfmt(L", décalage A/V %+.0f ms", r.avMs) : std::wstring(L", son non mesuré")));
+                    std::printf("[calibration] %s : %d flashs, %d bips, latence %.0f ms, A/V %.0f ms\n", narrow(nm).c_str(), r.flashes, r.beeps, r.latMs, r.avMs);
+                }
+            }
+
+            ui.begin();
+            ui.clear(Color{0.035f, 0.04f, 0.05f, 1.f});
+            ui.fill(rf(0, 0, W, 76), Color{0.055f, 0.06f, 0.07f});
+            ui.fill(rf(0, 75, W, 76), line);
+            button(kSBack, L"← Régie", btn, colors::text);
+            ui.text(L"Supervision", rf(168, 0, 460, 76), Font::Normal, colors::text);
+            if (std::chrono::steady_clock::now() < statusUntil) ui.text(status, rf(470, 0, 1620, 76), Font::Small, amber, Align::Center);
+            else ui.text(L"Mesures réelles, rafraîchies chaque seconde", rf(470, 0, 1620, 76), Font::Small, colors::dim, Align::Right);
+            button(kVExport, L"Exporter le journal", btn, colors::text);
+
+            // ---- alertes
+            struct Alert { std::wstring who, what; };
+            std::vector<Alert> alerts;
+            for (int i : camIdx) {
+                const Camera& c = cams[size_t(i)];
+                const std::string st = c.main->status();
+                std::vector<std::wstring> w;
+                if (!c.stats.connected) w.push_back(L"signal perdu");
+                else {
+                    const int bat = statField(st, "bat").empty() ? 100 : std::atoi(statField(st, "bat").c_str());
+                    const int rssi = statField(st, "rssi").empty() ? 0 : std::atoi(statField(st, "rssi").c_str());
+                    if (bat < 20) w.push_back(L"batterie " + std::to_wstring(bat) + L" %");
+                    if (rssi < -75 && rssi != 0) w.push_back(L"Wi-Fi faible (" + std::to_wstring(rssi) + L" dBm)");
+                    if (c.stats.decodeFps > 0 && c.stats.decodeFps < 24) w.push_back(wfmt(L"%.1f i/s seulement", c.stats.decodeFps));
+                    if (c.stats.arrivalLagMs > 150) w.push_back(wfmt(L"retard qui monte (+%.0f ms)", c.stats.arrivalLagMs));
+                }
+                if (!w.empty()) {
+                    std::wstring s;
+                    for (auto& x : w) s += (s.empty() ? L"" : L" · ") + x;
+                    alerts.push_back({c.name, s});
+                }
+            }
+            for (size_t i = 0; i < live.size() && i < cfg.dests.size(); ++i)
+                if (live[i] && liveSt[i].state != LiveStatus::Live && liveSt[i].state != LiveStatus::Off)
+                    alerts.push_back({cfg.dests[i].name, liveSt[i].state == LiveStatus::Error ? widen(liveSt[i].message) : L"reconnexion en cours (" + std::to_wstring(liveSt[i].retries) + L") — l'enregistrement et les autres destinations ne sont pas affectés"});
+            if (alerts.empty()) {
+                const RECT a{12, 84, 1908, 140};
+                ui.fill(rf(a), Color{0.05f, 0.13f, 0.08f}, 10);
+                ui.frame(rf(a), Color{0.12f, 0.4f, 0.22f}, 1.5f, 10);
+                ui.text(L"Tout va bien  ·  " + std::to_wstring(camIdx.size()) + (camIdx.size() > 1 ? L" caméras" : L" caméra") + L" · aucune alerte",
+                        rf(36, 84, 1890, 140), Font::Body, green);
+            }
+            for (size_t k = 0; k < alerts.size() && k < 2; ++k) {
+                const RECT a = alerts.size() == 1 ? RECT{12, 84, 1908, 140} : RECT{12 + int(k) * 954, 84, 950 + int(k) * 958, 140};
+                ui.fill(rf(a), Color{0.17f, 0.12f, 0.03f}, 10);
+                ui.frame(rf(a), Color{0.5f, 0.36f, 0.08f}, 1.5f, 10);
+                const float w = ui.measure(alerts[k].who, Font::Button) + 20;
+                ui.text(alerts[k].who, rf(float(a.left) + 22, float(a.top), float(a.left) + 22 + w, float(a.bottom)), Font::Button, amber);
+                ui.text(alerts[k].what, rf(float(a.left) + 26 + w, float(a.top), float(a.right) - 16, float(a.bottom)), Font::Body, colors::text);
+            }
+
+            // ---- tableau des sources
+            card(kVTable);
+            static const wchar_t* heads[12] = {L"SOURCE", L"RÉSOLUTION", L"I/S RÉEL", L"DÉBIT", L"RTT", L"RETARD", L"PERTES", L"WI-FI", L"AUDIO", L"BATTERIE", L"REC ISO", L"ÉTAT"};
+            static const float cx[13] = {30, 250, 500, 620, 760, 880, 1010, 1130, 1320, 1440, 1570, 1700, 1900};
+            for (int k = 0; k < 12; ++k) ui.text(heads[k], rf(cx[k], 162, cx[k + 1] - 8, 194), Font::Label, colors::dim);
+            if (camIdx.empty()) ui.text(L"Aucune caméra connectée : lancez Zu Camera sur un téléphone relié au même Wi-Fi.", rf(30, 200, 1890, 240), Font::Body, colors::dim);
+            for (size_t r = 0; r < camIdx.size() && r < size_t(kVRows); ++r) {
+                const int i = camIdx[r];
+                const Camera& c = cams[size_t(i)];
+                const float y = 200.f + float(r) * 40.f;
+                const std::string st = c.main->status();
+                const bool on = c.stats.connected;
+                const int bat = statField(st, "bat").empty() ? -1 : std::atoi(statField(st, "bat").c_str());
+                const int rssi = statField(st, "rssi").empty() ? 0 : std::atoi(statField(st, "rssi").c_str());
+                const int f = std::atoi(statField(st, "f").c_str());
+                const bool warn = !on || (bat >= 0 && bat < 20) || (rssi < -75 && rssi != 0) || (c.stats.decodeFps > 0 && c.stats.decodeFps < 24) || c.stats.arrivalLagMs > 150;
+                if (c.id == calCam) ui.fill(rf(20, y, 1900, y + 38), Color{0.06f, 0.09f, 0.15f}, 6);
+                else if (warn) ui.fill(rf(20, y, 1900, y + 38), Color{0.13f, 0.1f, 0.04f}, 6);
+                ui.fill(rf(20, y + 39, 1900, y + 40), line);
+                auto cell = [&](int k, const std::wstring& s, Color col = colors::text, Font fo = Font::Mono) {
+                    ui.text(s, rf(cx[k], y, cx[k + 1] - 8, y + 38), fo, col);
+                };
+                cell(0, c.name, colors::text, Font::Button);
+                std::wstring res = on && c.stats.width ? std::to_wstring(c.stats.width) + L"×" + std::to_wstring(c.stats.height) : L"—";
+                if (on && c.proxy && c.proxyStats.width) res += L" +proxy";
+                cell(1, res);
+                cell(2, on ? wfmt(L"%.2f", c.stats.decodeFps) : L"—", on && c.stats.decodeFps < 24 ? amber : colors::text);
+                cell(3, on ? wfmt(L"%.1f Mb/s", c.stats.inputMbps + c.proxyStats.inputMbps) : L"—");
+                cell(4, on && c.rttMs >= 0 ? wfmt(L"%.0f ms", c.rttMs) : L"—");
+                cell(5, on && c.stats.arrivalLagMs >= 0 ? wfmt(L"+%.0f ms", c.stats.arrivalLagMs) : L"—", c.stats.arrivalLagMs > 150 ? amber : colors::text);
+                const int lost = parseLost(c.stats.transport);
+                cell(6, on && lost >= 0 ? std::to_wstring(lost) + L" paq." : L"—", lost > 100 ? amber : colors::text);
+                cell(7, on && rssi ? (f > 4900 ? L"5 GHz " : L"2,4 GHz ") + std::to_wstring(rssi) : L"—", rssi < -75 && rssi ? amber : colors::text);
+                const auto lv = levels.find(c.id);
+                cell(8, lv == levels.end() || lv->second <= -80 ? L"muet" : wfmt(L"%.0f dB", lv->second));
+                cell(9, bat >= 0 ? std::to_wstring(bat) + L" %" : L"—", bat >= 0 && bat < 20 ? amber : colors::text);
+                cell(10, c.main->isoOn() ? L"Oui" : L"Non", colors::text, Font::Body);
+                const bool isPgm = i == pgm, isPvw = cfg.pro && i == pvw;
+                cell(11, !on ? L"Déconnectée" : isPgm ? L"PGM" : isPvw ? L"PVW" : warn ? L"ALERTE" : L"Disponible", !on ? colors::dim : isPgm ? red : isPvw ? green : warn ? amber : colors::text, Font::Button);
+            }
+
+            // ---- régie
+            card(kVRegie);
+            wchar_t host[64] = L"";
+            DWORD hl = 64;
+            GetComputerNameW(host, &hl);
+            label(L"RÉGIE · " + upper(host), 30, 474);
+            MEMORYSTATUSEX ms{sizeof ms};
+            GlobalMemoryStatusEx(&ms);
+            double vramUse = -1, vramBudget = -1;
+            {
+                ComPtr<IDXGIAdapter3> a3;
+                DXGI_QUERY_VIDEO_MEMORY_INFO vi{};
+                ComPtr<IDXGIDevice> dd;
+                ComPtr<IDXGIAdapter> ad;
+                if (SUCCEEDED(gpu.device.As(&dd)) && SUCCEEDED(dd->GetAdapter(&ad)) && SUCCEEDED(ad.As(&a3)) &&SUCCEEDED(a3->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &vi))) {
+                    vramUse = double(vi.CurrentUsage) / 1048576.0;
+                    vramBudget = double(vi.Budget) / 1048576.0;
+                }
+            }
+            int decMain = 0, decProxy = 0;
+            double inMbps = 0;
+            for (int i : camIdx) {
+                const Camera& c = cams[size_t(i)];
+                if (c.stats.connected) { ++decMain; inMbps += c.stats.inputMbps; }
+                if (c.proxy && c.proxyStats.connected) { ++decProxy; inMbps += c.proxyStats.inputMbps; }
+            }
+            double outMbps = 0;
+            for (size_t i = 0; i < live.size(); ++i) if (live[i]) outMbps += liveSt[i].mbps;
+            const double memUsed = double(ms.ullTotalPhys - ms.ullAvailPhys) / 1073741824.0, memTot = double(ms.ullTotalPhys) / 1073741824.0;
+            auto tile = [&](int k, const std::wstring& head, const std::wstring& val, float bar, Color vc = colors::text) {
+                const RECT t = supTile(k);
+                ui.fill(rf(t), Color{0.07f, 0.075f, 0.09f}, 10);
+                ui.frame(rf(t), line, 1.f, 10);
+                ui.text(head, rf(float(t.left) + 16, float(t.top) + 10, float(t.right) - 8, float(t.top) + 36), Font::Label, colors::dim);
+                ui.text(val, rf(float(t.left) + 16, float(t.top) + 38, float(t.right) - 8, float(t.top) + 80), Font::MonoBig, vc);
+                if (bar >= 0) {
+                    ui.fill(rf(float(t.left) + 16, float(t.bottom) - 18, float(t.right) - 16, float(t.bottom) - 12), Color{0.14f, 0.15f, 0.18f}, 3);
+                    ui.fill(rf(float(t.left) + 16, float(t.bottom) - 18, float(t.left) + 16 + (float(t.right - t.left) - 32) * std::clamp(bar, 0.f, 1.f), float(t.bottom) - 12), bar > 0.85f ? red : blue, 3);
+                }
+            };
+            tile(0, L"CPU", wfmt(L"%.0f %%", cpu), float(cpu / 100));
+            tile(1, L"MÉMOIRE GPU", vramUse >= 0 ? wfmt(L"%.0f Mo", vramUse) : L"—", vramBudget > 0 ? float(vramUse / vramBudget) : -1.f);
+            tile(2, L"MÉMOIRE", wfmt(L"%.1f / %.0f Go", memUsed, memTot), float(memUsed / memTot));
+            tile(3, L"ENCODEUR PGM", rec.encoding() ? L"actif" : L"arrêté", -1, rec.encoding() ? green : colors::dim);
+            tile(4, L"DÉCODEURS ACTIFS", std::to_wstring(decMain) + L" + " + std::to_wstring(decProxy) + L" proxy", -1);
+            tile(5, L"IMAGES PERDUES", std::to_wstring(lateFrames), -1, lateFrames > 30 ? amber : colors::text);
+            tile(6, L"ENTRANT LAN", wfmt(L"%.1f Mb/s", inMbps), -1);
+            tile(7, L"SORTANT INTERNET", liveCount() ? wfmt(L"%.1f Mb/s", outMbps) : L"—", -1);
+            tile(8, L"LATENCE SRT", std::to_wstring(opt.latencyMs) + L" ms", -1);
+            const auto secsRec = rec.active() ? std::chrono::duration_cast<std::chrono::seconds>(tnow - rec.started).count() : -1;
+            const auto secsLive = liveCount() ? std::chrono::duration_cast<std::chrono::seconds>(tnow - liveStarted).count() : -1;
+            tile(9, L"DIRECT · REC", (secsLive >= 0 ? hms(secsLive) : std::wstring(L"—")) + L" · " + (secsRec >= 0 ? hms(secsRec) : std::wstring(L"—")), -1);
+
+            // ---- graphe : retard à l'arrivée par caméra, 10 dernières minutes
+            label(L"RETARD À L'ARRIVÉE PAR CAMÉRA — 10 DERNIÈRES MINUTES (0 = le meilleur moment observé)", 30, 744, 1180);
+            ui.fill(rf(kVChart), Color{0.025f, 0.03f, 0.038f}, 8);
+            ui.frame(rf(kVChart), line, 1.f, 8);
+            const float gx0 = float(kVChart.left) + 10, gx1 = float(kVChart.right) - 120, gy0 = float(kVChart.top) + 14, gy1 = float(kVChart.bottom) - 14;
+            float vmax = 100;
+            for (int i : camIdx) for (float v : lagHist[cams[size_t(i)].id]) vmax = std::max(vmax, v);
+            vmax = std::ceil(vmax / 50) * 50;
+            for (int g = 1; g <= 3; ++g) {
+                const float yy = gy1 - (gy1 - gy0) * float(g) / 4;
+                ui.fill(rf(gx0, yy, gx1, yy + 1), Color{0.1f, 0.11f, 0.13f});
+                ui.text(wfmt(L"%.0f ms", vmax * float(g) / 4), rf(gx0 + 4, yy - 24, gx0 + 120, yy), Font::Mono, colors::dim);
+            }
+            static const Color pal[6] = {{0.4f, 0.6f, 1.f, 1}, {0.98f, 0.66f, 0.15f, 1}, {0.3f, 0.85f, 0.5f, 1}, {0.85f, 0.45f, 0.95f, 1}, {0.95f, 0.4f, 0.4f, 1}, {0.4f, 0.9f, 0.9f, 1}};
+            for (size_t r = 0; r < camIdx.size() && r < 6; ++r) {
+                const auto& h = lagHist[cams[size_t(camIdx[r])].id];
+                const Color col = pal[r];
+                float px = -1, py = -1, ly = -1;
+                for (size_t j = 0; j < h.size(); ++j) {
+                    if (h[j] < 0) { px = -1; continue; }
+                    const float xx = gx1 - float(h.size() - 1 - j) * (gx1 - gx0) / 599.f;
+                    const float yy = gy1 - (gy1 - gy0) * std::min(1.f, h[j] / vmax);
+                    if (px >= 0) ui.line(rf(px, py, xx, yy), col, 2.5f);
+                    px = xx; py = yy; ly = yy;
+                }
+                if (ly >= 0) ui.text(cams[size_t(camIdx[r])].name, rf(gx1 + 8, ly - 14, float(kVChart.right) - 6, ly + 14), Font::Mono, col);
+            }
+            if (camIdx.empty()) ui.text(L"Les courbes apparaissent dès qu'une caméra est connectée.", rf(kVChart), Font::Body, colors::dim, Align::Center);
+
+            // ---- calibration
+            card(kVCal);
+            label(L"CALIBRATION A/V (GLASS-TO-GLASS)", 1260, 474, 600);
+            ui.fill(rf(kVFlash), flashOn ? Color{1, 1, 1, 1} : calRun ? Color{0, 0, 0, 1} : Color{0.95f, 0.95f, 0.96f, 1}, 6);
+            if (!calRun) {
+                SYSTEMTIME st;
+                GetLocalTime(&st);
+                ui.text(wfmt(L"%02u:%02u.%03u", st.wMinute, st.wSecond, st.wMilliseconds), rf(kVFlash), Font::MonoBig, Color{0.05f, 0.05f, 0.06f, 1}, Align::Center);
+            }
+            ui.textBlock(calRun ? wfmt(L"Mesure en cours… %.0f s\nFlashs vus : ", std::max(0.0, 30 - ct)) + std::to_wstring(calVid.size()) + L" · bips entendus : " + std::to_wstring(calAud.size())
+                                : L"Filmez ce carré en gros plan avec la caméra à tester. Zu fait clignoter le carré et sonner un bip chaque seconde, puis mesure quand ils reviennent dans l'image et le son reçus.",
+                         rf(1512, 496, 1896, 628), Font::Small, calRun ? colors::text : colors::dim);
+            const auto res = calRes.find(calCam);
+            const std::wstring cn = ci >= 0 ? cams[size_t(ci)].name : L"—";
+            auto resTile = [&](const RECT& t, const std::wstring& head, const std::wstring& val, const std::wstring& sub) {
+                ui.fill(rf(t), Color{0.07f, 0.075f, 0.09f}, 10);
+                ui.frame(rf(t), line, 1.f, 10);
+                ui.text(head, rf(float(t.left) + 14, float(t.top) + 6, float(t.right) - 8, float(t.top) + 30), Font::Label, colors::dim);
+                ui.text(val, rf(float(t.left) + 14, float(t.top) + 26, float(t.right) - 8, float(t.top) + 54), Font::MonoBig, colors::text);
+                ui.text(sub, rf(float(t.left) + 14, float(t.top) + 56, float(t.right) - 8, float(t.bottom) - 2), Font::Small, colors::dim);
+            };
+            const bool have = res != calRes.end();
+            resTile(kVLat, L"LATENCE " + cn, have && res->second.latMs >= 0 ? wfmt(L"%.0f ms", res->second.latMs) : L"— ms",
+                    have ? (res->second.latMs >= 0 ? std::to_wstring(res->second.flashes) + L" flashs mesurés" : L"flash non détecté") : L"non mesurée");
+            resTile(kVAv, L"DÉCALAGE A/V", have && res->second.avMs != -1 ? wfmt(L"%+.0f ms", res->second.avMs) : L"— ms",
+                    have && res->second.avMs != -1 ? (res->second.avMs < 0 ? L"son en avance" : L"son en retard") : have ? L"bip non entendu" : L"non mesuré");
+            button(kVCalCam, L"Caméra : " + cn, btn, colors::text, Font::Body);
+            button(kVCalRun, calRun ? L"Arrêter" : L"Lancer la mesure (30 s)", calRun ? redDeep : Color{0.2f, 0.45f, 0.95f}, colors::text, Font::Button, calRun ? red : blue);
+            button(kVCalApply, L"Appliquer", btn, have && res->second.avMs != -1 ? colors::text : colors::dim);
+
+            // ---- journal
+            card(kVLog);
+            label(L"JOURNAL DES ÉVÉNEMENTS", 1260, 798);
+            for (size_t k = 0; k < events.size() && k < 7; ++k) {
+                const float yy = 830.f + float(k) * 32.f;
+                ui.text(events[k].t, rf(1260, yy, 1360, yy + 30), Font::Mono, colors::dim);
+                ui.text(events[k].s, rf(1366, yy, 1896, yy + 30), Font::Small, events[k].warn ? amber : colors::text);
+            }
+            if (events.empty()) ui.text(L"Rien pour l'instant.", rf(1260, 830, 1896, 862), Font::Small, colors::dim);
+            ui.end();
+            ++chromeCount;
+            gpu.ctx->CopyResource(uiTex.Get(), chromeTex.Get());
+            ComPtr<ID3D11Texture2D> back;
+            swap->GetBuffer(0, IID_PPV_ARGS(&back));
+            gpu.ctx->CopyResource(back.Get(), uiTex.Get());
+            swap->Present(1, 0);
+            if (n) { pgmId = cams[size_t(std::clamp(pgm, 0, n - 1))].id; pvwId = cams[size_t(std::clamp(pvw, 0, n - 1))].id; }
+            mark(7);
+            gStage = 8;
+            perSecond();
+            continue;
+        }
+
         if (setView) {   // ================================================ RÉGLAGES (maquette 13)
             drawSettings();
             if (n) { pgmId = cams[size_t(std::clamp(pgm, 0, n - 1))].id; pvwId = cams[size_t(std::clamp(pvw, 0, n - 1))].id; }
@@ -5637,9 +6085,10 @@ int main(int argc, char** argv) {
             const bool ra = ri >= 0 && pgm == ri;
             button(kRepBtn, ra ? L"Replay ●" : L"Replay", ra ? redDeep : btn, ra ? colors::text : colors::dim, Font::Label, ra ? red : line);
             button(kSetBtn, L"⚙", btn, colors::text, Font::Button);
+            if (!pro) button(kSupBtn, L"📈", btn, colors::text, Font::Button);
         }
         if (std::chrono::steady_clock::now() < statusUntil)
-            ui.text(status, rf(1240, 0, pro ? 1420 : 1470, 60), Font::Small, amber, Align::Center);
+            ui.text(status, rf(pro ? 1240 : 1296, 0, pro ? 1420 : 1470, 60), Font::Small, amber, Align::Center);
         if (pro) {
             SYSTEMTIME st;
             GetLocalTime(&st);
