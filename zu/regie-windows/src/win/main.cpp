@@ -129,6 +129,84 @@ bool parse(int argc, char** argv, Options& o) {
     return true;
 }
 
+// ---------------------------------------------------------------- réglages de la machine (maquette 13, %LOCALAPPDATA%\Zu\reglages.txt)
+
+constexpr int kPermRows = 10, kRoleCount = 4;
+const wchar_t* const kPermNames[kPermRows] = {L"Voir PROGRAM / Multiview", L"Changer de caméra, CUT / AUTO", L"Titres, logos, couches", L"Lancer des médias",
+                                              L"Audio (mute, volumes)", L"Démarrer / arrêter REC", L"Démarrer / arrêter le direct",
+                                              L"Piloter les caméras distantes", L"Intercom : parler", L"Gérer appareils et réglages"};
+const wchar_t* const kRoleNames[kRoleCount] = {L"Réalisateur", L"Assistant", L"Cadreur", L"Observateur"};
+
+struct Prefs {
+    std::string file;
+    // 2 : oui, 1 : limité, 0 : non
+    int perm[kPermRows][kRoleCount] = {{2, 2, 1, 2}, {2, 2, 0, 0}, {2, 2, 0, 0}, {2, 2, 0, 0}, {2, 1, 0, 0},
+                                       {2, 0, 0, 0}, {2, 0, 0, 0}, {2, 1, 0, 0}, {2, 2, 2, 0}, {2, 0, 0, 0}};
+    bool codeRequired = false;   // un appareil inconnu sans le bon code est refusé
+    bool manualAccept = true;    // sinon : un appareil inconnu est accepté d'office
+    int latencyMs = 120;
+    int bitrateK = 8000;
+    std::string outDir;
+    void load() {
+        std::ifstream in(widen(file).c_str());
+        std::string line;
+        while (std::getline(in, line)) {
+            if (!line.empty() && line.back() == '\r') line.pop_back();
+            const auto eq = line.find('=');
+            if (eq == std::string::npos) continue;
+            const std::string k = line.substr(0, eq), v = line.substr(eq + 1);
+            if (k == "permission" && v.size() >= 6) {
+                const int r = std::atoi(v.c_str());
+                const auto bar = v.find('|');
+                if (r >= 0 && r < kPermRows && bar != std::string::npos)
+                    for (int c = 0; c < kRoleCount && bar + 1 + size_t(c) < v.size(); ++c) perm[r][c] = std::clamp(v[bar + 1 + size_t(c)] - '0', 0, 2);
+            } else if (k == "code_obligatoire") codeRequired = v == "1";
+            else if (k == "acceptation_manuelle") manualAccept = v != "0";
+            else if (k == "latence_srt") latencyMs = std::clamp(std::atoi(v.c_str()), 40, 2000);
+            else if (k == "debit_kbps") bitrateK = std::clamp(std::atoi(v.c_str()), 2000, 50000);
+            else if (k == "dossier") outDir = v;
+        }
+    }
+    void save() const {
+        std::ofstream f(widen(file).c_str(), std::ios::trunc);
+        f << "# Zu Régie : réglages de cette machine (écran Réglages)\n";
+        for (int r = 0; r < kPermRows; ++r) {
+            f << "permission=" << r << '|';
+            for (int c = 0; c < kRoleCount; ++c) f << perm[r][c];
+            f << '\n';
+        }
+        f << "code_obligatoire=" << (codeRequired ? 1 : 0) << "\nacceptation_manuelle=" << (manualAccept ? 1 : 0) << "\nlatence_srt=" << latencyMs
+          << "\ndebit_kbps=" << bitrateK << "\ndossier=" << outDir << "\n";
+    }
+};
+
+// Lance une commande sans fenêtre et renvoie ce qu'elle écrit (diagnostic : pare-feu).
+std::string runHidden(std::wstring cmd) {
+    SECURITY_ATTRIBUTES sa{sizeof sa, nullptr, TRUE};
+    HANDLE rd = nullptr, wr = nullptr;
+    if (!CreatePipe(&rd, &wr, &sa, 0)) return {};
+    SetHandleInformation(rd, HANDLE_FLAG_INHERIT, 0);
+    STARTUPINFOW si{};
+    si.cb = sizeof si;
+    si.dwFlags = STARTF_USESTDHANDLES;
+    si.hStdOutput = si.hStdError = wr;
+    PROCESS_INFORMATION pi{};
+    std::string out;
+    if (CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+        CloseHandle(wr);
+        wr = nullptr;
+        char buf[4096];
+        DWORD n = 0;
+        while (ReadFile(rd, buf, sizeof buf, &n, nullptr) && n) out.append(buf, n);
+        WaitForSingleObject(pi.hProcess, 5000);
+        CloseHandle(pi.hProcess);
+        CloseHandle(pi.hThread);
+    }
+    if (wr) CloseHandle(wr);
+    CloseHandle(rd);
+    return out;
+}
+
 // ---------------------------------------------------------------- réglages mémorisés (%LOCALAPPDATA%\Zu\regie.txt)
 
 struct QuickTitle { std::wstring name, role; };
@@ -383,6 +461,7 @@ struct Device {
     int height = 0, fps = 0, kbps = 0;  // 0 : réglage choisi sur le téléphone
     int freezeMs = 500;                 // si perte à l'antenne : image gelée pendant…
     std::wstring fallback;              // …puis bascule vers cette caméra ("" : rester figé)
+    int role = 2;                       // rôle (maquette 13) : 0 réalisateur, 1 assistant, 2 cadreur, 3 observateur
 };
 
 struct Pairing {
@@ -403,6 +482,8 @@ struct Pairing {
     std::string code, prev;
     std::chrono::steady_clock::time_point codeAt;
     std::wstring notice;                // message pour la barre d'état (fil SRT -> fil d'affichage)
+    bool codeRequired = false, manualAccept = true;   // règles d'admission (écran Réglages)
+    std::map<std::string, std::wstring> seen;        // dernière connexion par clé (« 07:42 »)
 
     Device* find(const std::string& key) {
         for (auto& d : known) if (d.key == key) return &d;
@@ -425,7 +506,7 @@ struct Pairing {
             std::stringstream ss(line.substr(9));
             for (std::string x; std::getline(ss, x, '|');) p.push_back(x);
             if (p.empty() || p[0].empty()) continue;
-            p.resize(8);
+            p.resize(9);
             Device d;
             d.key = p[0];
             d.model = widen(p[1]);
@@ -435,15 +516,16 @@ struct Pairing {
             d.kbps = std::atoi(p[5].c_str());
             d.freezeMs = p[6].empty() ? 500 : std::atoi(p[6].c_str());
             d.fallback = widen(p[7]);
+            d.role = p[8].empty() ? 2 : std::clamp(std::atoi(p[8].c_str()), 0, 3);
             known.push_back(d);
         }
     }
     void save() {
         std::ofstream f(widen(file).c_str(), std::ios::trunc);
-        f << "# Zu Régie : caméras acceptées (clé|modèle|nom|hauteur|i/s|kb/s|gel ms|bascule)\n";
+        f << "# Zu Régie : caméras acceptées (clé|modèle|nom|hauteur|i/s|kb/s|gel ms|bascule|rôle)\n";
         for (auto& d : known)
             f << "appareil=" << d.key << '|' << narrow(d.model) << '|' << narrow(d.label) << '|' << d.height << '|' << d.fps << '|' << d.kbps
-              << '|' << d.freezeMs << '|' << narrow(d.fallback) << '\n';
+              << '|' << d.freezeMs << '|' << narrow(d.fallback) << '|' << d.role << '\n';
     }
 };
 
@@ -766,7 +848,7 @@ HWND createWindow() {
     RegisterClassW(&wc);
     RECT r{0, 0, W * 2 / 3, H * 2 / 3};
     AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
-    return CreateWindowExW(WS_EX_ACCEPTFILES, L"ZuRegie", L"Zu Régie v0.3.8", WS_OVERLAPPEDWINDOW | WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT,
+    return CreateWindowExW(WS_EX_ACCEPTFILES, L"ZuRegie", L"Zu Régie v0.3.9", WS_OVERLAPPEDWINDOW | WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT,
                            r.right - r.left, r.bottom - r.top, nullptr, nullptr, wc.hInstance, nullptr);
 }
 
@@ -1300,7 +1382,7 @@ const RECT kKKey{1810, 120, 1890, 160};
 const RECT kKShort{1510, 432, 1908, 1068};
 
 // --- écran Instant Replay (maquette 11)
-const RECT kRepBtn{1080, 12, 1196, 48};     // bouton « Replay » dans la barre de la régie
+const RECT kRepBtn{1080, 12, 1180, 48};     // bouton « Replay » dans la barre de la régie
 const RECT kRMain{12, 84, 1150, 836};
 const RECT kRVideo{30, 128, 1132, 748};
 const RECT kRBar{100, 762, 1060, 784};
@@ -1318,6 +1400,32 @@ RECT clipRow(int i) { return RECT{1180, 646 + i * 54, 1890, 694 + i * 54}; }
 constexpr int kClipMax = 6;
 const int kRepBacks[4] = {5, 10, 15, 30};
 const float kRepSpeeds[4] = {1.f, 0.75f, 0.5f, 0.25f};
+
+// --- écran Réglages, appareils & rôles (maquette 13)
+const RECT kSetBtn{1186, 12, 1234, 48};     // ⚙ dans la barre de la régie
+const RECT kGNav{12, 84, 330, 1068};
+RECT navRow(int i) { return RECT{24, 98 + i * 54, 318, 146 + i * 54}; }
+constexpr int kNavCount = 10;
+const RECT kGPerm{342, 84, 1390, 664};
+float permColX(int c) { return 770.f + float(c) * 150.f; }
+RECT permCell(int r, int c) { const int x = int(permColX(c)); return RECT{x - 70, 186 + r * 44, x + 70, 226 + r * 44}; }
+const RECT kGDev{342, 676, 1390, 1068};
+RECT devRow(int i, int top) { return RECT{360, top + i * 56, 1372, top + 48 + i * 56}; }
+RECT devRole(const RECT& r) { return RECT{r.left + 270, r.top + 6, r.left + 430, r.bottom - 6}; }
+RECT devRevoke(const RECT& r) { return RECT{r.right - 150, r.top + 6, r.right, r.bottom - 6}; }
+const RECT kGPerf{1402, 84, 1908, 424};
+const RECT kGBitrate{1420, 288, 1890, 328}, kGLatency{1420, 366, 1890, 406};
+const RECT kGSec{1402, 436, 1908, 720};
+const RECT kGCode{1420, 552, 1890, 590}, kGManual{1420, 598, 1890, 636};
+const RECT kGNet{1402, 732, 1908, 1068};
+const RECT kGFw{1420, 1006, 1890, 1050};
+const RECT kGMain{342, 84, 1390, 1068};
+const RECT kGDir{360, 156, 1000, 204}, kGDirPick{1012, 156, 1180, 204}, kGDirOpen{1192, 156, 1372, 204};
+const RECT kGBitrate2{360, 262, 700, 310};
+const RECT kGLogOpen{360, 1008, 760, 1052};
+const RECT kGKeys{360, 300, 700, 348};
+const int kBitrates[5] = {6000, 8000, 12000, 16000, 20000};
+const int kLatencies[6] = {80, 120, 200, 300, 500, 800};
 
 struct PendView { std::string key, ip, caps, stat; std::wstring model, cam; int count = 0; };
 
@@ -1345,7 +1453,13 @@ int main(int argc, char** argv) {
     setvbuf(stdout, nullptr, _IONBF, 0);
     SetConsoleOutputCP(CP_UTF8);
 
+    Prefs prefs;
+    prefs.file = appData + "\\reglages.txt";
+    prefs.load();
     Options opt;
+    opt.latencyMs = prefs.latencyMs;   // la ligne de commande garde la priorité
+    opt.bitrate = prefs.bitrateK * 1000;
+    opt.outDir = prefs.outDir;
     if (!parse(argc, argv, opt)) {
         MessageBoxW(nullptr, L"Options : --srt PORT, --file MEDIA, --latency MS, --bitrate KBPS, --out-dir DOSSIER", L"Zu Régie", MB_ICONINFORMATION);
         return 1;
@@ -1374,7 +1488,7 @@ int main(int argc, char** argv) {
 
     GpuContext gpu;
     if (!gpu.init(opt.adapter)) return fatal(L"Aucun GPU Direct3D 11 avec décodage vidéo.");
-    std::printf("Zu Régie v0.3.8 — GPU : %s\n", gpu.adapterName.c_str());
+    std::printf("Zu Régie v0.3.9 — GPU : %s\n", gpu.adapterName.c_str());
     Compositor comp;
     if (!comp.init(gpu, W, H)) return fatal(L"Initialisation du compositeur impossible.");
     auto uiTex = comp.createBgra(), mixA = comp.createBgra(), mixB = comp.createBgra(), titleTex = comp.createBgra(),
@@ -1415,6 +1529,8 @@ int main(int argc, char** argv) {
     Pairing pairing;
     pairing.file = appData + "\\appareils.txt";
     pairing.load();
+    pairing.codeRequired = prefs.codeRequired;
+    pairing.manualAccept = prefs.manualAccept;
     pairing.newCode();
     auto admit = [&](std::unique_ptr<Source> s) {   // appelé depuis les fils SRT
         std::string id, role, cam;
@@ -1440,6 +1556,20 @@ int main(int argc, char** argv) {
                     pairing.newCode();   // code à usage unique
                     pairing.notice = L"Caméra appairée par code : " + (d.model.empty() ? upper(widen(cam)) : d.model);
                     std::printf("[appairage] %s accepté par code\n", key.c_str());
+                } else if (pairing.codeRequired) {   // Réglages : code d'accès obligatoire
+                    pairing.notice = L"Appareil refusé (code d'accès obligatoire) : " + (sidField(s->streamId, "n").empty() ? upper(widen(cam)) : widen(sidField(s->streamId, "n")));
+                    std::printf("[appairage] %s refusé : pas de code\n", key.c_str());
+                    s->sendControl("ZU REFUSE");
+                    pairing.refusing.emplace_back(std::move(s), std::chrono::steady_clock::now());
+                    return;
+                } else if (!pairing.manualAccept) {   // Réglages : acceptation automatique
+                    Device d;
+                    d.key = key;
+                    d.model = widen(sidField(s->streamId, "n"));
+                    pairing.known.push_back(d);
+                    pairing.save();
+                    pairing.notice = L"Caméra acceptée automatiquement : " + (d.model.empty() ? upper(widen(cam)) : d.model);
+                    std::printf("[appairage] %s accepté automatiquement\n", key.c_str());
                 } else {
                     auto it = std::find_if(pairing.pending.begin(), pairing.pending.end(), [&](const Pairing::Pending& p) { return p.key == key; });
                     if (it == pairing.pending.end()) {
@@ -1460,6 +1590,14 @@ int main(int argc, char** argv) {
                     return;
                 }
             }
+        }
+        {   // Réglages : « vu à 07:42 »
+            SYSTEMTIME st;
+            GetLocalTime(&st);
+            wchar_t b[16];
+            swprintf(b, 16, L"%02u:%02u", st.wHour, st.wMinute);
+            std::lock_guard<std::mutex> lk(pairing.mu);
+            pairing.seen[key] = b;
         }
         reg.add(std::move(s));
     };
@@ -1867,6 +2005,21 @@ int main(int argc, char** argv) {
         cfg.titles = rows;
         cfg.save();
         say(std::to_wstring(rows.size()) + L" titres importés");
+    };
+    // ------------------------------------------------ réglages, appareils & rôles (maquette 13)
+    bool setView = false;
+    int setSec = 0;                   // rubrique choisie à gauche
+    std::atomic<int> fwState{-1};     // pare-feu : -1 inconnu / en cours, 0 aucune règle, 1 règle Zu présente
+    std::thread fwThread;
+    std::vector<std::wstring> logLines;
+    auto logAt = std::chrono::steady_clock::now() - std::chrono::hours(1);
+    auto checkFirewall = [&] {
+        if (fwThread.joinable()) { if (fwState < 0) return; fwThread.join(); }
+        fwState = -1;
+        fwThread = std::thread([&fwState] {
+            const std::string out = runHidden(L"netsh advfirewall firewall show rule name=all dir=in");
+            fwState = out.find("7401") != std::string::npos ? 1 : 0;
+        });
     };
     // ------------------------------------------------ instant replay (maquette 11)
     bool repView = false;
@@ -2599,8 +2752,357 @@ int main(int argc, char** argv) {
         };
 
 
+        // ================================================ RÉGLAGES, APPAREILS & RÔLES (maquette 13) — depuis l'accueil ou la régie
+        auto revokeKey = [&](const std::string& key) {   // l'appareil devra redemander l'accès
+            if (tr.active()) { say(L"Attendez la fin de la transition"); return; }
+            std::wstring name;
+            {
+                std::lock_guard<std::mutex> lk(pairing.mu);
+                auto& k = pairing.known;
+                for (auto& d : k) if (d.key == key) name = d.model;
+                k.erase(std::remove_if(k.begin(), k.end(), [&](const Device& d) { return d.key == key; }), k.end());
+                pairing.seen.erase(key);
+                pairing.save();
+            }
+            for (int i = n - 1; i >= 0; --i) {
+                if (cams[size_t(i)].media || cams[size_t(i)].key != key) continue;
+                if (cams[size_t(i)].id == pgmId) pgmId.clear();
+                if (cams[size_t(i)].id == pvwId) pvwId.clear();
+                std::lock_guard<std::mutex> lk(reg.mu);
+                for (size_t j = 0; j < reg.cams.size(); ++j)
+                    if (reg.cams[j].id == cams[size_t(i)].id) {
+                        if (reg.cams[j].main) reg.cams[j].main->stop();
+                        if (reg.cams[j].proxy) reg.cams[j].proxy->stop();
+                        reg.cams.erase(reg.cams.begin() + std::ptrdiff_t(j));
+                        break;
+                    }
+            }
+            say((name.empty() ? prettyKey(key) : name) + L" révoqué : il devra redemander l'accès");
+        };
+        auto pickFolder = [&]() -> std::wstring {
+            std::wstring result;
+            std::thread t([&] {
+                CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+                BROWSEINFOW bi{};
+                bi.hwndOwner = hwnd;
+                bi.lpszTitle = L"Dossier des enregistrements";
+                bi.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE;
+                if (PIDLIST_ABSOLUTE pidl = SHBrowseForFolderW(&bi)) {
+                    wchar_t buf[MAX_PATH] = {};
+                    if (SHGetPathFromIDListW(pidl, buf)) result = buf;
+                    CoTaskMemFree(pidl);
+                }
+                CoUninitialize();
+            });
+            t.join();
+            return result;
+        };
+        auto devices = [&] {
+            std::lock_guard<std::mutex> lk(pairing.mu);
+            return pairing.known;
+        };
+        auto settingsEvent = [&](const Ev& e) {
+            if (e.type == Ev::Key && e.code == VK_ESCAPE) { setView = false; chromeDirty = true; return; }
+            if (e.type != Ev::Down) return;
+            const int x = e.x, y = e.y;
+            if (inside(kSBack, x, y)) { setView = false; chromeDirty = true; return; }
+            for (int i = 0; i < kNavCount; ++i)
+                if (inside(navRow(i), x, y)) {
+                    setSec = i;
+                    if (i == 3 && fwState != 1) checkFirewall();
+                    return;
+                }
+            // colonne de droite (toujours visible)
+            auto cycle = [](const int* v, int count, int cur) {
+                int k = 0;
+                while (k < count && v[k] != cur) ++k;
+                return v[(k + 1) % count];
+            };
+            if (inside(kGBitrate, x, y) || (setSec == 5 && inside(kGBitrate2, x, y))) {
+                prefs.bitrateK = cycle(kBitrates, 5, prefs.bitrateK);
+                opt.bitrate = prefs.bitrateK * 1000;
+                prefs.save();
+                say(rec.encoding() ? L"Nouveau débit : au prochain enregistrement ou direct" : L"Débit enregistré");
+                return;
+            }
+            if (inside(kGLatency, x, y)) {
+                prefs.latencyMs = cycle(kLatencies, 6, prefs.latencyMs);
+                prefs.save();
+                say(L"Latence SRT : appliquée au prochain lancement de la régie");
+                return;
+            }
+            if (inside(kGCode, x, y) || inside(kGManual, x, y)) {
+                if (inside(kGCode, x, y)) prefs.codeRequired = !prefs.codeRequired;
+                else prefs.manualAccept = !prefs.manualAccept;
+                {
+                    std::lock_guard<std::mutex> lk(pairing.mu);
+                    pairing.codeRequired = prefs.codeRequired;
+                    pairing.manualAccept = prefs.manualAccept;
+                }
+                prefs.save();
+                return;
+            }
+            if (inside(kGFw, x, y)) { checkFirewall(); return; }
+            // rubrique du centre
+            if (setSec == 0 || setSec == 2 || setSec == 3 || setSec == 4) {
+                for (int r = 0; r < kPermRows; ++r)
+                    for (int c = 0; c < kRoleCount; ++c)
+                        if (inside(permCell(r, c), x, y)) {
+                            if (c == 0 && r == kPermRows - 1) { say(L"Le réalisateur garde toujours la gestion des appareils"); return; }
+                            prefs.perm[r][c] = (prefs.perm[r][c] + 2) % 3;   // oui -> limité -> non -> oui
+                            prefs.save();
+                            return;
+                        }
+            }
+            if (setSec == 0 || setSec == 1 || setSec == 2 || setSec == 3 || setSec == 4) {
+                const auto devs = devices();
+                const int top = setSec == 1 ? 140 : 720, maxRows = setSec == 1 ? 15 : 6;
+                for (int i = 0; i < int(devs.size()) && i < maxRows; ++i) {
+                    const RECT r = devRow(i, top);
+                    if (inside(devRevoke(r), x, y)) { revokeKey(devs[size_t(i)].key); return; }
+                    if (inside(devRole(r), x, y)) {
+                        std::lock_guard<std::mutex> lk(pairing.mu);
+                        if (Device* d = pairing.find(devs[size_t(i)].key)) { d->role = (d->role + 1) % kRoleCount; pairing.save(); }
+                        return;
+                    }
+                }
+            }
+            if (setSec == 5) {
+                if (inside(kGDirPick, x, y)) {
+                    const std::wstring d = pickFolder();
+                    if (!d.empty()) {
+                        if (rec.active()) { say(L"Arrêtez l'enregistrement avant de changer de dossier"); return; }
+                        opt.outDir = narrow(d);
+                        prefs.outDir = opt.outDir;
+                        prefs.save();
+                        say(L"Les prochains enregistrements iront dans " + d);
+                    }
+                } else if (inside(kGDirOpen, x, y)) {
+                    CreateDirectoryW(widen(opt.outDir).c_str(), nullptr);
+                    ShellExecuteW(nullptr, L"open", widen(opt.outDir).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+                }
+            }
+            if (setSec == 6 && !home && inside(kGKeys, x, y)) { setView = false; macView = true; chromeDirty = true; }
+            if (setSec == 8 && inside(kGLogOpen, x, y)) ShellExecuteW(nullptr, L"open", widen(appData).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+        };
+        auto drawSettings = [&] {
+            const auto devs = devices();
+            std::string code;
+            {
+                std::lock_guard<std::mutex> lk(pairing.mu);
+                code = pairing.code;
+            }
+            auto connectedKey = [&](const std::string& key) {
+                for (auto& c : cams) if (!c.media && c.key == key && c.main && c.main->isConnected()) return true;
+                return false;
+            };
+            ui.begin();
+            ui.clear(Color{0.035f, 0.04f, 0.05f, 1.f});
+            ui.fill(rf(0, 0, W, 76), Color{0.055f, 0.06f, 0.07f});
+            ui.fill(rf(0, 75, W, 76), line);
+            button(kSBack, home ? L"← Accueil" : L"← Régie", btn, colors::text);
+            ui.text(L"Réglages", rf(168, 0, 460, 76), Font::Normal, colors::text);
+            if (std::chrono::steady_clock::now() < statusUntil) ui.text(status, rf(470, 0, 1500, 76), Font::Small, amber, Align::Center);
+            ui.text(L"Réglages de cette machine (tous les projets)", rf(1500, 0, 1900, 76), Font::Small, colors::dim, Align::Right);
+
+            // ---- rubriques
+            card(kGNav);
+            static const wchar_t* nav[kNavCount] = {L"Rôles & permissions", L"Appareils autorisés", L"Sécurité & clés", L"Réseau", L"Performances",
+                                                    L"Enregistrement", L"Contrôleurs & MIDI", L"Langue & interface", L"Journal & diagnostic", L"À propos & licences"};
+            for (int i = 0; i < kNavCount; ++i) {
+                const RECT r = navRow(i);
+                if (i == setSec) { ui.fill(rf(r), blueDeep, 8); ui.frame(rf(r), blue, 2.f, 8); }
+                ui.text(nav[i], rf(float(r.left) + 18, float(r.top), float(r.right) - 8, float(r.bottom)), i == setSec ? Font::Button : Font::Body, colors::text);
+            }
+
+            auto devList = [&](int top, int maxRows) {
+                if (devs.empty()) ui.text(L"Aucun appareil autorisé : les caméras demandent l'accès à leur première connexion (écran Sources).",
+                                          rf(360, float(top), 1372, float(top) + 48), Font::Body, colors::dim);
+                for (int i = 0; i < int(devs.size()) && i < maxRows; ++i) {
+                    const Device& d = devs[size_t(i)];
+                    const RECT r = devRow(i, top);
+                    ui.fill(rf(float(r.left), float(r.bottom) + 3, float(r.right), float(r.bottom) + 4), line);
+                    std::wstring nm = d.model.empty() ? L"Zu Camera" : d.model;
+                    if (!d.label.empty()) nm += L" — " + d.label;
+                    ui.text(nm, rf(float(r.left), float(r.top), float(r.left) + 262, float(r.bottom)), Font::Button, colors::text);
+                    const RECT rr = devRole(r);
+                    ui.frame(rf(rr), line, 1.f, 6);
+                    ui.text(kRoleNames[d.role], rf(rr), Font::Body, colors::text, Align::Center);
+                    ui.text(L"clé " + prettyKey(d.key), rf(float(r.left) + 450, float(r.top), float(r.left) + 680, float(r.bottom)), Font::Mono, colors::text);
+                    std::wstring st;
+                    const bool on = connectedKey(d.key);
+                    if (on) st = L"connecté";
+                    else {
+                        std::lock_guard<std::mutex> lk(pairing.mu);
+                        auto it = pairing.seen.find(d.key);
+                        st = it != pairing.seen.end() ? L"vu à " + it->second : L"pas encore vu";
+                    }
+                    ui.text(st, rf(float(r.left) + 690, float(r.top), float(r.right) - 160, float(r.bottom)), Font::Body, on ? green : colors::dim);
+                    button(devRevoke(r), L"Révoquer", btn, colors::text);
+                }
+            };
+            const bool permPage = setSec == 0 || setSec == 2 || setSec == 3 || setSec == 4;
+            if (permPage) {
+                card(kGPerm);
+                label(L"RÔLES & PERMISSIONS", 360, 96);
+                ui.text(L"Chaque commande reçue d'un appareil sera vérifiée selon son rôle. Clic sur une case : Oui → Limité → —.",
+                        rf(360, 120, 1372, 150), Font::Small, colors::dim);
+                ui.text(L"PERMISSION", rf(372, 152, 690, 182), Font::Label, colors::dim);
+                for (int c = 0; c < kRoleCount; ++c)
+                    ui.text(upper(kRoleNames[c]), rf(permColX(c) - 80, 152, permColX(c) + 80, 182), Font::Label, colors::dim, Align::Center);
+                for (int r = 0; r < kPermRows; ++r) {
+                    const float y = 186.f + float(r) * 44.f;
+                    ui.fill(rf(360, y + 42, 1372, y + 43), line);
+                    ui.text(kPermNames[r], rf(372, y, 696, y + 42), Font::Body, colors::text);
+                    for (int c = 0; c < kRoleCount; ++c) {
+                        const int v = prefs.perm[r][c];
+                        ui.text(v == 2 ? L"Oui" : v == 1 ? L"Limité" : L"—", rf(permCell(r, c)), Font::Button, v == 2 ? green : v == 1 ? amber : colors::dim, Align::Center);
+                    }
+                }
+                ui.text(L"Aujourd'hui, seules les caméras (Cadreur) se connectent : les permissions serviront aux modes Télécommande et Monitor.",
+                        rf(360, 628, 1372, 656), Font::Small, colors::dim);
+                card(kGDev);
+                label(L"APPAREILS AUTORISÉS", 360, 688);
+                devList(720, 6);
+            } else {
+                card(kGMain);
+                switch (setSec) {
+                case 1:
+                    label(L"APPAREILS AUTORISÉS", 360, 96);
+                    ui.text(L"Clic sur le rôle pour le changer. Révoquer : l'appareil est déconnecté et devra redemander l'accès.", rf(360, 100, 1372, 132), Font::Small, colors::dim, Align::Right);
+                    devList(140, 15);
+                    break;
+                case 5: {
+                    label(L"ENREGISTREMENT", 360, 96);
+                    ui.text(L"Dossier des enregistrements (PROGRAM, ISO, clips)", rf(360, 122, 1372, 152), Font::Body, colors::dim);
+                    field(kGDir, widen(opt.outDir), false);
+                    button(kGDirPick, L"Changer…", btn, colors::text);
+                    button(kGDirOpen, L"Ouvrir", btn, colors::text);
+                    ui.text(L"Débit PROGRAM (enregistrement et direct)", rf(360, 228, 1372, 258), Font::Body, colors::dim);
+                    field(kGBitrate2, wfmt(L"%d Mb/s", prefs.bitrateK / 1000), false);
+                    ui.text(L"Clic pour changer : 6 → 8 → 12 → 16 → 20 Mb/s", rf(716, 262, 1372, 310), Font::Small, colors::dim);
+                    ui.textBlock(L"Format : MPEG-TS (lisible même si l'enregistrement est interrompu). L'enregistrement ISO de chaque caméra se règle par projet, "
+                                 L"dans l'écran Diffusion & enregistrement. Les clips Instant Replay vont dans Documents\\Zu\\Replays.",
+                                 rf(360, 340, 1372, 470), Font::Body, colors::dim);
+                    break;
+                }
+                case 6:
+                    label(L"CONTRÔLEURS", 360, 96);
+                    ui.textBlock(L"Clavier : disponible (F1–F4 et F12 pour les macros, chiffres, Espace, Entrée, B, M…).\n"
+                                 L"MIDI, Stream Deck / Companion et télécommande réseau : à venir. Ils utiliseront les rôles et permissions de cette page.",
+                                 rf(360, 130, 1372, 260), Font::Body, colors::text);
+                    if (!home) button(kGKeys, L"Voir les raccourcis ›", btn, colors::text);
+                    break;
+                case 7:
+                    label(L"LANGUE & INTERFACE", 360, 96);
+                    ui.text(L"Langue", rf(360, 130, 700, 170), Font::Body, colors::dim);
+                    field(RECT{360, 170, 700, 214}, L"Français", false);
+                    ui.text(L"Anglais dans une prochaine version.", rf(716, 170, 1372, 214), Font::Small, colors::dim);
+                    ui.textBlock(L"L'interface est dessinée en 1920 × 1080 et s'adapte à la taille de la fenêtre. Couleurs : rouge = à l'antenne, vert = préparation, bleu = sélection.",
+                                 rf(360, 250, 1372, 330), Font::Body, colors::dim);
+                    break;
+                case 8: {
+                    label(L"JOURNAL & DIAGNOSTIC", 360, 96);
+                    if (std::chrono::steady_clock::now() - logAt > std::chrono::seconds(1)) {
+                        logAt = std::chrono::steady_clock::now();
+                        std::ifstream in(widen(appData + "\\zu_regie.log").c_str());
+                        std::vector<std::wstring> all;
+                        for (std::string l; std::getline(in, l);) {
+                            if (!l.empty() && l.back() == '\r') l.pop_back();
+                            if (l.rfind("[profil]", 0) == 0) continue;   // une ligne par seconde : trop bavard ici
+                            std::wstring w = widen(l);
+                            if (w.size() > 100) w = w.substr(0, 97) + L"…";
+                            all.push_back(w);
+                        }
+                        logLines.assign(all.size() > 24 ? all.end() - 24 : all.begin(), all.end());
+                    }
+                    ui.fill(rf(360, 126, 1372, 994), Color{0.02f, 0.022f, 0.028f}, 8);
+                    for (size_t i = 0; i < logLines.size(); ++i)
+                        ui.text(logLines[i], rf(376, 136 + float(i) * 35, 1460, 170 + float(i) * 35), Font::Mono, colors::text);
+                    button(kGLogOpen, L"Ouvrir le dossier du journal", btn, colors::text);
+                    ui.text(L"zu_regie.log, recréé à chaque lancement", rf(780, 1008, 1372, 1052), Font::Small, colors::dim);
+                    break;
+                }
+                case 9: {
+                    label(L"À PROPOS & LICENCES", 360, 96);
+                    ui.text(L"Zu Régie v0.3.9", rf(360, 130, 1372, 180), Font::Large, colors::text);
+                    ui.text(L"GLIS VISION · régie multicaméra : téléphones Android en SRT, PC Windows en régie.", rf(360, 180, 1372, 214), Font::Body, colors::dim);
+                    const wchar_t* lic[][2] = {{L"Haivision SRT (libsrt 1.5.4, sans chiffrement)", L"MPL 2.0"}, {L"Microsoft Media Foundation, Direct3D 11, Direct2D, DirectWrite", L"composants de Windows"},
+                                               {L"LLVM libc++ (Zig)", L"Apache 2.0 avec exception LLVM"}, {L"Code Zu (muxeur TS, mélangeur, QR, interface)", L"GLIS VISION"}};
+                    for (int k = 0; k < 4; ++k) {
+                        const float y = 250.f + float(k) * 48.f;
+                        ui.text(lic[k][0], rf(360, y, 990, y + 44), Font::Body, colors::text);
+                        ui.text(lic[k][1], rf(1000, y, 1372, y + 44), Font::Body, colors::dim, Align::Right);
+                        ui.fill(rf(360, y + 44, 1372, y + 45), line);
+                    }
+                    ui.text(L"GPU : " + hw.gpu + L" · " + hw.windows, rf(360, 470, 1372, 504), Font::Small, colors::dim);
+                    break;
+                }
+                default: break;
+                }
+            }
+
+            // ---- colonne de droite
+            auto rowKV = [&](float y, const std::wstring& k, const std::wstring& v, Color vc = colors::text, Font f = Font::Body) {
+                ui.text(k, rf(1420, y, 1560, y + 34), Font::Body, colors::dim);
+                ui.text(v, rf(1564, y, 1900, y + 34), f, vc);
+            };
+            card(kGPerf);
+            if (setSec == 4) ui.frame(rf(kGPerf), blue, 2.f, 12);
+            label(L"PERFORMANCES", 1420, 92);
+            rowKV(122, L"GPU", hw.gpu);
+            rowKV(156, L"Encodeur", hw.encoder);
+            rowKV(190, L"Décodage", hw.decoder);
+            rowKV(224, L"Charge", wfmt(L"CPU %.0f %% · ", cpu) + std::to_wstring(lateFrames) + (lateFrames > 1 ? L" images perdues" : L" image perdue"));
+            ui.text(L"Débit PROGRAM", rf(1420, 258, 1890, 288), Font::Small, colors::dim);
+            field(kGBitrate, wfmt(L"%d Mb/s (clic pour changer)", prefs.bitrateK / 1000), false);
+            ui.text(L"Latence SRT — au prochain lancement", rf(1420, 336, 1890, 366), Font::Small, colors::dim);
+            field(kGLatency, std::to_wstring(prefs.latencyMs) + L" ms" + (prefs.latencyMs != opt.latencyMs ? wfmt(L" (actuelle : %d ms)", opt.latencyMs) : std::wstring(L" (clic pour changer)")), false);
+
+            card(kGSec);
+            if (setSec == 2) ui.frame(rf(kGSec), blue, 2.f, 12);
+            label(L"SÉCURITÉ & CLÉS", 1420, 444);
+            ui.textBlock(L"Clés de diffusion chiffrées par Windows (DPAPI) : jamais affichées ni écrites dans les journaux.", rf(1420, 472, 1890, 544), Font::Small, colors::dim);
+            auto check = [&](const RECT& r, const wchar_t* t, bool on) {
+                const RECT b{r.left, r.top + 6, r.left + 24, r.top + 30};
+                ui.fill(rf(b), on ? blue : ui_colors::field, 5);
+                ui.frame(rf(b), on ? blue : line, 1.5f, 5);
+                if (on) ui.text(L"✓", rf(b), Font::Small, colors::text, Align::Center);
+                ui.text(t, rf(float(r.left) + 36, float(r.top), float(r.right), float(r.bottom)), Font::Body, colors::text);
+            };
+            check(kGCode, L"Code d'accès obligatoire pour rejoindre", prefs.codeRequired);
+            check(kGManual, L"Acceptation manuelle des nouveaux appareils", prefs.manualAccept);
+            ui.text(L"Code d'appairage actuel", rf(1420, 650, 1640, 700), Font::Small, colors::dim);
+            ui.text(code.size() == 6 ? widen(code.substr(0, 3) + " " + code.substr(3)) : widen(code), rf(1640, 650, 1890, 700), Font::MonoBig, colors::text, Align::Right);
+
+            card(kGNet);
+            if (setSec == 3) ui.frame(rf(kGNet), blue, 2.f, 12);
+            label(L"RÉSEAU", 1420, 740);
+            rowKV(772, L"Interface", hw.network);
+            rowKV(810, L"Découverte", L"UDP 7400", colors::text, Font::Mono);
+            std::wstring ports;
+            for (int p : opt.srtPorts) ports += (ports.empty() ? L"UDP " : L" / ") + std::to_wstring(p);
+            rowKV(848, L"Médias", ports + L" (SRT)", colors::text, Font::Mono);
+            rowKV(886, L"Latence SRT", std::to_wstring(opt.latencyMs) + L" ms", colors::text, Font::Mono);
+            const int fw = fwState;
+            rowKV(924, L"Pare-feu", fw == 1 ? L"règle Zu présente" : fw == 0 ? L"aucune règle Zu trouvée" : L"vérification…", fw == 1 ? green : fw == 0 ? amber : colors::dim);
+            if (fw == 0) ui.text(L"Réinstaller Zu Régie crée la règle (UDP 7401/7403).", rf(1420, 960, 1890, 996), Font::Small, colors::dim);
+            button(kGFw, L"Vérifier le pare-feu", btn, colors::text);
+            ui.end();
+            ++chromeCount;
+            gpu.ctx->CopyResource(uiTex.Get(), chromeTex.Get());
+            ComPtr<ID3D11Texture2D> back;
+            swap->GetBuffer(0, IID_PPV_ARGS(&back));
+            gpu.ctx->CopyResource(back.Get(), uiTex.Get());
+            swap->Present(1, 0);
+        };
+
         // ================================================ ACCUEIL (maquette 01)
         if (home) {
+            if (setView) {   // Réglages ouverts depuis l'accueil
+                for (const Ev& e : std::exchange(gEvents, {})) settingsEvent(e);
+                if (setView) { drawSettings(); perSecond(); continue; }
+            }
             for (auto& c : cams) if (c.main) c.main->takeAudio();   // les caméras restent connectées ; leur son est ignoré ici
             const int top0 = lastSession.found ? 232 : 116;         // ligne « Bonsoir… »
             const int tplTop = top0 + 144;
@@ -2624,7 +3126,7 @@ int main(int argc, char** argv) {
                     if (!f.empty()) openProject(narrow(f));
                 }
                 else if (inside(kHFr, x, y)) say(L"Langue : français (anglais dans une prochaine version)");
-                else if (inside(kHGear, x, y)) say(L"Réglages, appareils & rôles : prochaine version");
+                else if (inside(kHGear, x, y)) { setView = true; setSec = 0; checkFirewall(); }
                 else if (!projects.empty() && inside(bAll, x, y)) showAll = !showAll;
                 else if (inside(roleRect(1), x, y)) say(L"Mode Monitor : prochaine version");
                 else if (inside(roleRect(2), x, y)) say(L"Mode Télécommande : prochaine version");
@@ -2647,7 +3149,7 @@ int main(int argc, char** argv) {
                 ui.text(L"ZU", rf(38, 0, 120, 84), Font::Title, colors::text);
                 ui.text(L"Régie vidéo multicaméra", rf(124, 0, 700, 84), Font::Body, colors::dim);
                 if (std::chrono::steady_clock::now() < statusUntil) ui.text(status, rf(620, 0, 1240, 84), Font::Small, amber, Align::Center);
-                ui.text(L"v0.3.8 · " + hw.windows + L" · " + hw.host, rf(1100, 0, 1680, 84), Font::Mono, colors::dim, Align::Right);
+                ui.text(L"v0.3.9 · " + hw.windows + L" · " + hw.host, rf(1100, 0, 1680, 84), Font::Mono, colors::dim, Align::Right);
                 button(kHFr, L"FR", btn, colors::text);
                 button(kHGear, L"⚙", btn, colors::text, Font::Large);
                 ui.fill(rf(0, 84, W, 85), line);
@@ -2791,6 +3293,7 @@ int main(int argc, char** argv) {
         };
         if (!gEvents.empty()) chromeDirty = true;
         for (const Ev& e : std::exchange(gEvents, {})) {
+            if (setView) { settingsEvent(e); continue; }
             if (repView) {   // ------------------------------------------------ écran Instant Replay
                 if (e.type == Ev::Drop || e.type == Ev::Char) continue;
                 double t0, t1;
@@ -3476,7 +3979,8 @@ int main(int argc, char** argv) {
                 if (inside(kTitBtn, x, y)) { titView = true; focus = 0; chromeDirty = true; titleDirty = true; continue; }
                 if (inside(kMacBtn, x, y)) { macView = true; focus = 0; chromeDirty = true; continue; }
                 if (inside(kRepBtn, x, y)) { repView = true; focus = 0; chromeDirty = true; continue; }
-                if (cfg.pro && inside(RECT{1554, 12, 1686, 48}, x, y)) { outView = true; focus = 0; chromeDirty = true; scanHistory(); continue; }
+                if (inside(kSetBtn, x, y)) { setView = true; setSec = 0; focus = 0; checkFirewall(); continue; }
+                if (cfg.pro && inside(RECT{1556, 12, 1686, 48}, x, y)) { outView = true; focus = 0; chromeDirty = true; scanHistory(); continue; }
                 if (inside(kModeSimple, x, y)) { cfg.pro = false; cfg.save(); continue; }
                 if (inside(kModePro, x, y)) { cfg.pro = true; cfg.save(); continue; }
                 if (inside(kProject, x, y)) { focus = 3; continue; }
@@ -3850,6 +4354,14 @@ int main(int argc, char** argv) {
 
         mark(5);
         gStage = 6;
+        if (setView) {   // ================================================ RÉGLAGES (maquette 13)
+            drawSettings();
+            if (n) { pgmId = cams[size_t(std::clamp(pgm, 0, n - 1))].id; pvwId = cams[size_t(std::clamp(pvw, 0, n - 1))].id; }
+            mark(7);
+            gStage = 8;
+            perSecond();
+            continue;
+        }
         if (repView) {   // ================================================ INSTANT REPLAY (maquette 11)
             const int ri = replayIndex(cams);
             const bool loaded = player && player->loaded() && ri >= 0;
@@ -5124,19 +5636,20 @@ int main(int argc, char** argv) {
             const int ri = replayIndex(cams);
             const bool ra = ri >= 0 && pgm == ri;
             button(kRepBtn, ra ? L"Replay ●" : L"Replay", ra ? redDeep : btn, ra ? colors::text : colors::dim, Font::Label, ra ? red : line);
+            button(kSetBtn, L"⚙", btn, colors::text, Font::Button);
         }
         if (std::chrono::steady_clock::now() < statusUntil)
-            ui.text(status, rf(1204, 0, pro ? 1420 : 1470, 60), Font::Small, amber, Align::Center);
+            ui.text(status, rf(1240, 0, pro ? 1420 : 1470, 60), Font::Small, amber, Align::Center);
         if (pro) {
             SYSTEMTIME st;
             GetLocalTime(&st);
             wchar_t clk[16];
             swprintf(clk, 16, L"%02u:%02u:%02u", st.wHour, st.wMinute, st.wSecond);
-            ui.text(clk, rf(1200, 0, 1372, 60), Font::MonoBig, colors::text, Align::Center);
-            if (rec.active()) pill(1374, 12, 172, 36, L"● REC " + hms(secsRec), redDeep, red, red);
-            else pill(1374, 12, 172, 36, L"○ REC", btn, colors::dim, line);
-            if (liveCount()) pill(1554, 12, 132, 36, L"● DIRECT " + std::to_wstring(liveCount()), redDeep, red, red);
-            else pill(1554, 12, 132, 36, L"HORS DIRECT", btn, colors::dim, line);
+            ui.text(clk, rf(1236, 0, 1384, 60), Font::MonoBig, colors::text, Align::Center);
+            if (rec.active()) pill(1388, 12, 162, 36, L"● REC " + hms(secsRec), redDeep, red, red);
+            else pill(1388, 12, 162, 36, L"○ REC", btn, colors::dim, line);
+            if (liveCount()) pill(1556, 12, 130, 36, L"● DIRECT " + std::to_wstring(liveCount()), redDeep, red, red);
+            else pill(1556, 12, 130, 36, L"HORS DIRECT", btn, colors::dim, line);
             ui.text(wfmt(L"CPU %.0f %%", cpu) + L" · " + std::to_wstring(lateFrames) + L" perdue" + (lateFrames > 1 ? L"s" : L""),
                     rf(1692, 0, 1906, 60), Font::Mono, colors::dim, Align::Right);
         } else {
@@ -5465,6 +5978,7 @@ int main(int argc, char** argv) {
     }
     rec.stop();
     beacon.stop();
+    if (fwThread.joinable()) fwThread.join();
     for (auto& l : listeners) l->stop();
     {
         std::lock_guard<std::mutex> lk(reg.mu);
