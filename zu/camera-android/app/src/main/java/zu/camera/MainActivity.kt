@@ -58,6 +58,11 @@ class MainActivity : Activity() {
     private lateinit var rotation: Spinner
     private lateinit var bitrate: EditText
     private lateinit var latency: EditText
+    private lateinit var icBar: View
+    private lateinit var icTalk: Button
+    private lateinit var icListen: Button
+    private lateinit var icHeard: TextView
+    private var icListenOn = true
     private lateinit var mainPort: EditText
     private lateinit var proxyPort: EditText
     private lateinit var proxy: CheckBox
@@ -99,6 +104,18 @@ class MainActivity : Activity() {
                 attachPreview()
                 p?.setRotation(rotation.selectedItemPosition * 90)
             }
+            // intercom : visible une fois la caméra reliée et acceptée par la régie
+            icBar.visibility = if (p != null && p.connected && !p.waiting()) View.VISIBLE else View.GONE
+            if (p != null) {
+                p.intercom.listen = icListenOn
+                icListen.text = if (icListenOn) "🎧 Écoute" else "🔇 Écoute coupée"
+                val talking = p.talking
+                icTalk.text = if (talking) "● VOUS PARLEZ" else "🎙 PARLER"
+                if (talking) icTalk.setBackgroundColor(Color.parseColor("#1F9D4A")) else icTalk.setBackgroundResource(R.drawable.btn_panel)
+                val heard = p.intercom.hearing()
+                icHeard.visibility = if (heard) View.VISIBLE else View.GONE
+                if (heard) icHeard.text = "🔊 ${p.intercom.lastHeardName.ifEmpty { "Régie" }} parle"
+            } else icHeard.visibility = View.GONE
             val on = p?.tallyOnAir() == true
             val pv = !on && p?.tallyPreview() == true
             tally.visibility = if (on || pv) View.VISIBLE else View.GONE
@@ -133,6 +150,20 @@ class MainActivity : Activity() {
         host = findViewById(R.id.host); camera = findViewById(R.id.camera)
         resolution = findViewById(R.id.resolution); rotation = findViewById(R.id.rotation)
         bitrate = findViewById(R.id.bitrate); latency = findViewById(R.id.latency)
+        icBar = findViewById(R.id.icBar); icTalk = findViewById(R.id.icTalk); icListen = findViewById(R.id.icListen); icHeard = findViewById(R.id.icHeard)
+        icListenOn = prefs.getBoolean("icListen", true)
+        icListen.setOnClickListener {
+            icListenOn = !icListenOn
+            prefs.edit().putBoolean("icListen", icListenOn).apply()
+        }
+        @Suppress("ClickableViewAccessibility")
+        icTalk.setOnTouchListener { v, e ->
+            when (e.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> { service?.pipeline?.talk(true); v.isPressed = true }
+                android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> { service?.pipeline?.talk(false); v.isPressed = false }
+            }
+            true
+        }
         mainPort = findViewById(R.id.mainPort); proxyPort = findViewById(R.id.proxyPort)
         proxy = findViewById(R.id.proxy); showStats = findViewById(R.id.showStats)
         findViewById<TextView>(R.id.version).text = "Zu Camera ${packageManager.getPackageInfo(packageName, 0).versionName}"

@@ -209,6 +209,17 @@ void SrtSource::run() {
             if (running_) std::printf("[%s] déconnecté : %s\n", label_.c_str(), srt_getlasterror_str());
             break;
         }
+        if (n > 5 && std::memcmp(buf, "ZUA", 3) == 0) {   // intercom : voix du cadreur (bus isolé, jamais dans PROGRAM)
+            const size_t off = 5 + size_t(uint8_t(buf[4]));
+            if (size_t(n) > off) {
+                std::vector<int16_t> pcm((size_t(n) - off) / 2);
+                std::memcpy(pcm.data(), buf + off, pcm.size() * 2);
+                std::lock_guard<std::mutex> lk(statusMu_);
+                talk_.push_back(std::move(pcm));
+                if (talk_.size() > 200) talk_.erase(talk_.begin());
+            }
+            continue;
+        }
         if (n > 3 && std::memcmp(buf, "ZU ", 3) == 0) {   // état envoyé par la caméra (batterie, Wi-Fi…), pas de la vidéo
             std::lock_guard<std::mutex> lk(statusMu_);
             status_.assign(buf, size_t(n));

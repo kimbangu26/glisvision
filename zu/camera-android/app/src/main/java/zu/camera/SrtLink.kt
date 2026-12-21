@@ -26,6 +26,8 @@ class SrtLink(
     private val onConnected: () -> Unit,
     /** Message de contrôle reçu de la régie (ex. « ZU TALLY PGM »), depuis le fil de lecture. */
     private val onControl: (String) -> Unit = {},
+    /** Paquet de voix « ZUA » (intercom) reçu de la régie, depuis le fil de lecture. */
+    private val onAudio: (ByteArray) -> Unit = {},
 ) {
     companion object {
         private const val TAG = "ZuSrt"
@@ -92,7 +94,8 @@ class SrtLink(
             while (running && socket === s) {
                 try {
                     val b = s.recv(1316)
-                    if (b.isNotEmpty()) onControl(String(b, Charsets.UTF_8).trim())
+                    if (b.size > 5 && b[0] == 'Z'.code.toByte() && b[1] == 'U'.code.toByte() && b[2] == 'A'.code.toByte()) onAudio(b)
+                    else if (b.isNotEmpty()) onControl(String(b, Charsets.UTF_8).trim())
                 } catch (t: Throwable) {
                     // délai dépassé (rien reçu) : on continue tant que la connexion vit
                     if (runCatching { s.bistats(false, true) }.isFailure) break

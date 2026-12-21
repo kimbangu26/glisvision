@@ -68,3 +68,11 @@ if(MSVC)
     target_link_libraries(zu_regie PRIVATE mfuuid strmiids wmcodecdspuuid)
     target_link_options(zu_regie PRIVATE /ENTRY:mainCRTStartup)
 endif()
+
+# Outil d'essai (non installé) : faux téléphone Zu Camera pour l'intercom des cadreurs.
+add_executable(zu_fake_cam_intercom EXCLUDE_FROM_ALL tests/fake_cam_intercom.cpp)
+target_include_directories(zu_fake_cam_intercom PRIVATE ${srt_SOURCE_DIR}/srtcore ${srt_SOURCE_DIR}/common ${srt_BINARY_DIR})
+target_link_libraries(zu_fake_cam_intercom PRIVATE srt_static ws2_32)
+if(NOT MSVC)
+    target_link_options(zu_fake_cam_intercom PRIVATE -static)
+endif()

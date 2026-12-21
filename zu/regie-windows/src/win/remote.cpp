@@ -806,6 +806,8 @@ void RemoteServer::pushTalk(const std::string& src, const std::string& name, con
         ch.pcm.assign(pcm, pcm + n);
         ch.at = now;
         if (fromBrowser) incoming_.push_back(ch);
+        forCams_.push_back(ch);
+        if (forCams_.size() > 400) forCams_.erase(forCams_.begin(), forCams_.begin() + 100);
         if (incoming_.size() > 400) incoming_.erase(incoming_.begin(), incoming_.begin() + 100);
         talk_bus_.push_back(std::move(ch));
         while (!talk_bus_.empty() && (talk_bus_.size() > 300 || now - talk_bus_.front().at > std::chrono::seconds(3))) talk_bus_.pop_front();
@@ -817,6 +819,11 @@ void RemoteServer::pushTalk(const std::string& src, const std::string& name, con
 std::vector<RemoteServer::TalkChunk> RemoteServer::takeIncoming() {
     std::lock_guard<std::mutex> lk(mu_);
     return std::exchange(incoming_, {});
+}
+
+std::vector<RemoteServer::TalkChunk> RemoteServer::takeForCameras() {
+    std::lock_guard<std::mutex> lk(mu_);
+    return std::exchange(forCams_, {});
 }
 
 std::vector<std::string> RemoteServer::talkers() {

@@ -3071,6 +3071,35 @@ int main(int argc, char** argv) {
         }
         // --- intercom (bus isolé) : voix reçues -> casque ; micro de la régie tant que le bouton ou F9 est tenu
         for (auto& ch : remote.takeIncoming()) intercom.play(ch.src, ch.pcm.data(), ch.pcm.size());
+        // cadreurs (Zu Camera, paquets « ZUA » sur la liaison SRT) -> casque de la régie + écrans distants
+        const bool camTalk = prefs.perm[8][2] > 0;   // matrice : « Intercom : parler » pour le rôle Cadreur
+        for (auto& c : cams) {
+            if (!c.main) continue;
+            for (auto& pcm : c.main->takeTalk()) {
+                if (!camTalk || pcm.empty()) continue;
+                const std::string nm = narrow(c.name);
+                intercom.play("cam:" + nm, pcm.data(), pcm.size());
+                remote.pushTalk("cam:" + nm, nm, pcm.data(), pcm.size());
+            }
+        }
+        // tout le bus (régie, écrans distants, autres cadreurs) -> chaque cadreur, sauf sa propre voix
+        for (auto& ch : remote.takeForCameras()) {
+            uint8_t id = 0;
+            for (char k : ch.src) id = uint8_t(id * 31 + uint8_t(k));
+            const std::string nm = ch.name.substr(0, 40);
+            for (auto& c : cams) {
+                if (!c.main || c.media || c.compo || !c.main->isConnected() || ch.src == "cam:" + narrow(c.name)) continue;
+                for (size_t o = 0; o < ch.pcm.size(); o += 600) {
+                    const size_t k = std::min<size_t>(600, ch.pcm.size() - o);
+                    std::string p("ZUA", 3);
+                    p += char(id);
+                    p += char(nm.size());
+                    p += nm;
+                    p.append(reinterpret_cast<const char*>(ch.pcm.data() + o), k * 2);
+                    c.main->sendControl(p);
+                }
+            }
+        }
         {
             const bool f9 = GetForegroundWindow() == hwnd && GetAsyncKeyState(VK_F9) < 0;
             if (intercom.talking() != (icMouse || f9)) {

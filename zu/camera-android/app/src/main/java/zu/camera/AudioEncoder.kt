@@ -35,6 +35,13 @@ class AudioEncoder(
         private set
     @Volatile var timestampSource = "?"
         private set
+    /** Intercom : reçoit le micro en 16 kHz mono pendant que le cadreur parle (null sinon). */
+    @Volatile var tap: ((ShortArray, Int) -> Unit)? = null
+    /** Coupe le son envoyé dans PROGRAM (le cadreur parle à la régie, pas à l'antenne). */
+    @Volatile var muteOut = false
+    private var dSum = 0
+    private var dCnt = 0
+    private val dOut = ShortArray(SAMPLES_PER_FRAME)
 
     fun start() {
         running = true
@@ -78,6 +85,16 @@ class AudioEncoder(
                     got += n
                 }
                 if (got < frameBytes) continue
+                tap?.let { t ->   // 48 kHz -> 16 kHz (moyenne de 3 échantillons), mono
+                    val ratio = maxOf(1, sampleRate * channels / 16_000)
+                    var k = 0
+                    for (i in 0 until frameBytes / 2) {
+                        dSum += ((pcm[2 * i].toInt() and 0xff) or (pcm[2 * i + 1].toInt() shl 8)).toShort().toInt()
+                        if (++dCnt == ratio) { dOut[k++] = (dSum / ratio).toShort(); dSum = 0; dCnt = 0 }
+                    }
+                    t(dOut, k)
+                }
+                if (muteOut) java.util.Arrays.fill(pcm, 0.toByte())
 
                 // Horodatage du premier échantillon de ce bloc.
                 val ptsNs = if (rec.getTimestamp(ts, AudioTimestamp.TIMEBASE_BOOTTIME) == AudioRecord.SUCCESS) {

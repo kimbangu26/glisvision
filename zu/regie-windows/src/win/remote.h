@@ -54,6 +54,7 @@ public:
     };
     void pushTalk(const std::string& src, const std::string& name, const int16_t* pcm, size_t n, bool fromBrowser = false);
     std::vector<TalkChunk> takeIncoming();                         // voix des navigateurs, pour le casque de la régie
+    std::vector<TalkChunk> takeForCameras();                       // toutes les voix du bus, à relayer aux cadreurs (Zu Camera)
     std::vector<std::string> talkers();                            // qui parle en ce moment
     int listeners();                                               // navigateurs qui écoutent l'intercom
     void setTalkAllowed(int role, bool on);                        // matrice des permissions « Intercom : parler »
@@ -87,6 +88,7 @@ private:
     uint32_t talkSeq_ = 0;
     std::deque<TalkChunk> talk_bus_;
     std::vector<TalkChunk> incoming_;
+    std::vector<TalkChunk> forCams_;
     std::map<std::string, std::chrono::steady_clock::time_point> talkers_, listenSeen_;
     std::condition_variable talkCv_;
 };

@@ -105,7 +105,7 @@ class Pipeline(private val ctx: Context, val cfg: SpikeConfig) {
             if (t >= 0) { mainMux.writeVideo(au, t, keyFrame = key); mainMux.flush() }
         }
         mainLink = SrtLink("main", cfg.host, cfg.mainPort, cfg.latencyMs, streamId("main"),
-            onConnected = { mainEnc.requestKeyFrame() }, onControl = ::onControl)
+            onConnected = { mainEnc.requestKeyFrame() }, onControl = ::onControl, onAudio = intercom::onPacket)
 
         // Flux proxy (vidéo seule, pour le Multiview)
         if (cfg.proxyEnabled) {
@@ -162,6 +162,7 @@ class Pipeline(private val ctx: Context, val cfg: SpikeConfig) {
         runCatching { session?.close() }
         runCatching { camera?.close() }
         camThread.quitSafely()
+        runCatching { talk(false); intercom.stop() }
         runCatching { audio.stop() }
         runCatching { mainLink.stop() }
         runCatching { proxyLink?.stop() }
@@ -215,6 +216,35 @@ class Pipeline(private val ctx: Context, val cfg: SpikeConfig) {
             "ZU TALLY PGM" -> { onAir = true; preview = false; lastTallyAt = SystemClock.elapsedRealtime() }
             "ZU TALLY PVW" -> { onAir = false; preview = true; lastTallyAt = SystemClock.elapsedRealtime() }
             "ZU TALLY OFF" -> { onAir = false; preview = false; lastTallyAt = SystemClock.elapsedRealtime() }
+        }
+    }
+
+    // ---------------------------------------------------------------- intercom
+    val intercom = Intercom()
+    @Volatile var talking = false
+        private set
+    private val talkBuf = ShortArray(Intercom.CHUNK * 4)
+    private var talkN = 0
+
+    /** Maintenir pour parler : le micro part vers la régie, et le son de cette caméra est coupé dans PROGRAM. */
+    fun talk(on: Boolean) {
+        if (!::audio.isInitialized || on == talking) return
+        talking = on
+        if (on) {
+            talkN = 0
+            audio.muteOut = true
+            audio.tap = { s, n ->
+                var i = 0
+                while (i < n) {
+                    val c = minOf(n - i, Intercom.CHUNK - talkN)
+                    System.arraycopy(s, i, talkBuf, talkN, c)
+                    talkN += c; i += c
+                    if (talkN == Intercom.CHUNK) { mainLink.offer(Intercom.packet(0, "", talkBuf, 0, talkN)); talkN = 0 }
+                }
+            }
+        } else {
+            audio.tap = null
+            audio.muteOut = false
         }
     }
 

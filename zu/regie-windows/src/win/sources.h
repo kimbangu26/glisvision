@@ -48,6 +48,8 @@ public:
     const std::string& label() const { return label_; }
     std::string streamId;                 // identité annoncée par la caméra (SRT Access Control : r=, u=, n=, k=…)
     std::string status() const { std::lock_guard<std::mutex> lk(statusMu_); return status_; }   // dernier « ZU STAT … » reçu
+    // Intercom : voix du cadreur reçue (paquets « ZUA », PCM 16 bits 16 kHz mono), à vider par la boucle principale.
+    std::vector<std::vector<int16_t>> takeTalk() { std::lock_guard<std::mutex> lk(statusMu_); return std::exchange(talk_, {}); }
     // Enregistrement ISO : copie brute du flux reçu (sans réencodage), ajoutée au fichier en cas de reconnexion.
     void startIso(const std::wstring& path) {
         std::lock_guard<std::mutex> lk(isoMu_);
@@ -113,6 +115,7 @@ protected:
     std::wstring isoPath_;
     std::atomic<uint64_t> isoBytes_{0};
     std::string status_;
+    std::vector<std::vector<int16_t>> talk_;
     std::atomic<bool> running_{true};
     std::atomic<bool> connected_{false};
 
