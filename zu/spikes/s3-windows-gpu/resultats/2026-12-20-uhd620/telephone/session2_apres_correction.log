@@ -1,0 +1,306 @@
+GPU : Intel(R) UHD Graphics 620 [Intel]
+[srt] en écoute sur UDP 7401 (latence 120 ms)
+[srt] en écoute sur UDP 7403 (latence 120 ms)
+Encodeur : Intel® Quick Sync Video H.264 Encoder MFT, 8000 kb/s -> zu_s3_program_20261221-010600.ts (dès la première image reçue)
+
+En route. Fenêtre : touches 1-9 = source vers PROGRAM, Échap = quitter.
+
+--- t=1 s | composition GPU 0.00 ms | PROGRAM = source 1 | encodeur 0 i/s, latence 0.0 ms, jetées 0
+--- t=2 s | composition GPU 0.00 ms | PROGRAM = source 1 | encodeur 0 i/s, latence 0.0 ms, jetées 0
+--- t=3 s | composition GPU 0.00 ms | PROGRAM = source 1 | encodeur 0 i/s, latence 0.0 ms, jetées 0
+--- t=4 s | composition GPU 0.00 ms | PROGRAM = source 1 | encodeur 0 i/s, latence 0.0 ms, jetées 0
+--- t=5 s | composition GPU 0.00 ms | PROGRAM = source 1 | encodeur 0 i/s, latence 0.0 ms, jetées 0
+--- t=6 s | composition GPU 0.00 ms | PROGRAM = source 1 | encodeur 0 i/s, latence 0.0 ms, jetées 0
+--- t=7 s | composition GPU 0.00 ms | PROGRAM = source 1 | encodeur 0 i/s, latence 0.0 ms, jetées 0
+--- t=8 s | composition GPU 0.00 ms | PROGRAM = source 1 | encodeur 0 i/s, latence 0.0 ms, jetées 0
+--- t=9 s | composition GPU 0.00 ms | PROGRAM = source 1 | encodeur 0 i/s, latence 0.0 ms, jetées 0
+--- t=10 s | composition GPU 0.00 ms | PROGRAM = source 1 | encodeur 0 i/s, latence 0.0 ms, jetées 0
+--- t=11 s | composition GPU 0.00 ms | PROGRAM = source 1 | encodeur 0 i/s, latence 0.0 ms, jetées 0
+[srt] connexion acceptée : zu/cam1/proxy @192.168.0.190 (streamid "#!::r=zu/cam1/proxy,m=publish")
+[srt] connexion acceptée : zu/cam1/main @192.168.0.190 (streamid "#!::r=zu/cam1/main,m=publish")
+--- t=12 s | composition GPU 0.00 ms | PROGRAM = source 1 | encodeur 0 i/s, latence 0.0 ms, jetées 0
+  1 zu/cam1/proxy @192.168.0.190       0x0      0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 0  RTT 100.0 ms, perdus 0, jetés 0, 0.00 Mb/s
+  2 zu/cam1/main @192.168.0.190        0x0      0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 0  RTT 100.0 ms, perdus 0, jetés 0, 0.00 Mb/s
+[zu/cam1/proxy @192.168.0.190] décodeur matériel prêt : 640x360 (profil 100, niveau 30)
+[zu/cam1/main @192.168.0.190] décodeur matériel prêt : 1920x1080 (profil 100, niveau 40)
+PROGRAM : première image reçue, encodage démarré -> zu_s3_program_20261221-010600.ts
+--- t=13 s | composition GPU 1.39 ms | PROGRAM = source 1 | encodeur 5 i/s, latence 4.9 ms, jetées 0
+  1 zu/cam1/proxy @192.168.0.190     640x360    9.9 i/s   0.45 Mb/s décodage 7.44 ms  pertes TS 0  RTT 11.9 ms, perdus 0, jetés 0, 0.46 Mb/s
+  2 zu/cam1/main @192.168.0.190     1920x1080   3.0 i/s   1.70 Mb/s décodage 11.29 ms  pertes TS 0  RTT 42.0 ms, perdus 0, jetés 0, 1.76 Mb/s
+--- t=14 s | composition GPU 5.52 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 11.6 ms, jetées 0
+  1 zu/cam1/proxy @192.168.0.190     640x360   14.0 i/s   0.53 Mb/s décodage 2.20 ms  pertes TS 2  RTT 228.4 ms, perdus 22, jetés 22, 0.55 Mb/s
+  2 zu/cam1/main @192.168.0.190     1920x1080  19.9 i/s   8.40 Mb/s décodage 3.13 ms  pertes TS 8  RTT 359.9 ms, perdus 243, jetés 243, 8.69 Mb/s
+--- t=15 s | composition GPU 5.09 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 13.9 ms, jetées 0
+  1 zu/cam1/proxy @192.168.0.190     640x360   18.1 i/s   0.84 Mb/s décodage 1.82 ms  pertes TS 13  RTT 452.2 ms, perdus 44, jetés 44, 1.01 Mb/s
+  2 zu/cam1/main @192.168.0.190     1920x1080  10.0 i/s   7.22 Mb/s décodage 2.94 ms  pertes TS 35  RTT 483.5 ms, perdus 471, jetés 471, 8.00 Mb/s
+--- t=16 s | composition GPU 4.01 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 15.9 ms, jetées 0
+  1 zu/cam1/proxy @192.168.0.190     640x360   10.0 i/s   0.68 Mb/s décodage 1.04 ms  pertes TS 15  RTT 473.9 ms, perdus 23, jetés 23, 0.76 Mb/s
+  2 zu/cam1/main @192.168.0.190     1920x1080   7.0 i/s   6.10 Mb/s décodage 1.91 ms  pertes TS 44  RTT 495.7 ms, perdus 321, jetés 321, 7.65 Mb/s
+--- t=17 s | composition GPU 4.17 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 15.9 ms, jetées 0
+  1 zu/cam1/proxy @192.168.0.190     640x360   31.0 i/s   1.10 Mb/s décodage 1.43 ms  pertes TS 18  RTT 277.7 ms, perdus 14, jetés 14, 1.15 Mb/s
+  2 zu/cam1/main @192.168.0.190     1920x1080  23.0 i/s   9.61 Mb/s décodage 1.73 ms  pertes TS 60  RTT 257.0 ms, perdus 310, jetés 310, 12.09 Mb/s
+--- t=18 s | composition GPU 3.96 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 15.5 ms, jetées 0
+  1 zu/cam1/proxy @192.168.0.190     640x360   31.0 i/s   1.11 Mb/s décodage 1.43 ms  pertes TS 18  RTT 37.6 ms, perdus 0, jetés 0, 1.26 Mb/s
+  2 zu/cam1/main @192.168.0.190     1920x1080  31.0 i/s  11.46 Mb/s décodage 1.86 ms  pertes TS 60  RTT 31.6 ms, perdus 0, jetés 0, 12.33 Mb/s
+--- t=19 s | composition GPU 4.66 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 15.5 ms, jetées 0
+  1 zu/cam1/proxy @192.168.0.190     640x360   27.9 i/s   1.03 Mb/s décodage 2.81 ms  pertes TS 18  RTT 20.9 ms, perdus 0, jetés 0, 1.07 Mb/s
+  2 zu/cam1/main @192.168.0.190     1920x1080  27.9 i/s  10.44 Mb/s décodage 2.34 ms  pertes TS 60  RTT 17.7 ms, perdus 0, jetés 0, 10.98 Mb/s
+--- t=20 s | composition GPU 5.26 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 14.5 ms, jetées 0
+  1 zu/cam1/proxy @192.168.0.190     640x360   30.1 i/s   1.04 Mb/s décodage 2.56 ms  pertes TS 18  RTT 16.1 ms, perdus 3, jetés 0, 1.07 Mb/s
+  2 zu/cam1/main @192.168.0.190     1920x1080  29.1 i/s  10.49 Mb/s décodage 2.52 ms  pertes TS 60  RTT 15.2 ms, perdus 21, jetés 0, 11.11 Mb/s
+--- t=21 s | composition GPU 5.16 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 14.1 ms, jetées 0
+  1 zu/cam1/proxy @192.168.0.190     640x360   22.0 i/s   0.93 Mb/s décodage 3.32 ms  pertes TS 18  RTT 17.1 ms, perdus 0, jetés 0, 1.03 Mb/s
+  2 zu/cam1/main @192.168.0.190     1920x1080  23.0 i/s   8.96 Mb/s décodage 3.07 ms  pertes TS 60  RTT 18.3 ms, perdus 0, jetés 0, 9.70 Mb/s
+--- t=22 s | composition GPU 4.09 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 14.9 ms, jetées 0
+  1 zu/cam1/proxy @192.168.0.190     640x360   19.0 i/s   0.94 Mb/s décodage 2.14 ms  pertes TS 18  RTT 24.8 ms, perdus 0, jetés 0, 0.90 Mb/s
+  2 zu/cam1/main @192.168.0.190     1920x1080  19.0 i/s  10.40 Mb/s décodage 2.34 ms  pertes TS 60  RTT 23.6 ms, perdus 0, jetés 0, 10.31 Mb/s
+[zu/cam1/proxy @192.168.0.190] déconnecté : Connection was broken
+[zu/cam1/main @192.168.0.190] déconnecté : Connection was broken
+--- t=23 s | composition GPU 4.04 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 14.6 ms, jetées 0
+  1 zu/cam1/proxy @192.168.0.190 !!  640x360    0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 18  déconnecté
+  2 zu/cam1/main @192.168.0.190  !! 1920x1080   0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 60  déconnecté
+--- t=24 s | composition GPU 3.99 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 14.1 ms, jetées 0
+  1 zu/cam1/proxy @192.168.0.190 !!  640x360    0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 18  déconnecté
+  2 zu/cam1/main @192.168.0.190  !! 1920x1080   0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 60  déconnecté
+--- t=25 s | composition GPU 3.94 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 14.1 ms, jetées 0
+  1 zu/cam1/proxy @192.168.0.190 !!  640x360    0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 18  déconnecté
+  2 zu/cam1/main @192.168.0.190  !! 1920x1080   0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 60  déconnecté
+--- t=26 s | composition GPU 3.92 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 14.5 ms, jetées 0
+  1 zu/cam1/proxy @192.168.0.190 !!  640x360    0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 18  déconnecté
+  2 zu/cam1/main @192.168.0.190  !! 1920x1080   0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 60  déconnecté
+--- t=27 s | composition GPU 4.00 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 14.7 ms, jetées 0
+  1 zu/cam1/proxy @192.168.0.190 !!  640x360    0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 18  déconnecté
+  2 zu/cam1/main @192.168.0.190  !! 1920x1080   0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 60  déconnecté
+--- t=28 s | composition GPU 4.01 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 14.4 ms, jetées 0
+  1 zu/cam1/proxy @192.168.0.190 !!  640x360    0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 18  déconnecté
+  2 zu/cam1/main @192.168.0.190  !! 1920x1080   0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 60  déconnecté
+--- t=29 s | composition GPU 3.68 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 14.3 ms, jetées 0
+  1 zu/cam1/proxy @192.168.0.190 !!  640x360    0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 18  déconnecté
+  2 zu/cam1/main @192.168.0.190  !! 1920x1080   0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 60  déconnecté
+--- t=30 s | composition GPU 3.78 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 14.6 ms, jetées 0
+  1 zu/cam1/proxy @192.168.0.190 !!  640x360    0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 18  déconnecté
+  2 zu/cam1/main @192.168.0.190  !! 1920x1080   0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 60  déconnecté
+--- t=31 s | composition GPU 3.79 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 14.2 ms, jetées 0
+  1 zu/cam1/proxy @192.168.0.190 !!  640x360    0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 18  déconnecté
+  2 zu/cam1/main @192.168.0.190  !! 1920x1080   0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 60  déconnecté
+--- t=32 s | composition GPU 4.22 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 14.4 ms, jetées 0
+  1 zu/cam1/proxy @192.168.0.190 !!  640x360    0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 18  déconnecté
+  2 zu/cam1/main @192.168.0.190  !! 1920x1080   0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 60  déconnecté
+--- t=33 s | composition GPU 4.07 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 14.6 ms, jetées 0
+  1 zu/cam1/proxy @192.168.0.190 !!  640x360    0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 18  déconnecté
+  2 zu/cam1/main @192.168.0.190  !! 1920x1080   0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 60  déconnecté
+[srt] connexion acceptée : zu/cam1/main @192.168.0.190 (streamid "#!::r=zu/cam1/main,m=publish")
+[zu/cam1/main @192.168.0.190] décodeur matériel prêt : 1280x720 (profil 100, niveau 31)
+--- t=34 s | composition GPU 5.40 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 14.6 ms, jetées 0
+  1 zu/cam1/proxy @192.168.0.190 !!  640x360    0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 18  déconnecté
+  2 zu/cam1/main @192.168.0.190  !! 1920x1080   0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 60  déconnecté
+  3 zu/cam1/main @192.168.0.190     1280x720    9.0 i/s   3.77 Mb/s décodage 8.89 ms  pertes TS 0  RTT 205.9 ms, perdus 0, jetés 0, 4.67 Mb/s
+--- t=35 s | composition GPU 5.70 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 14.6 ms, jetées 0
+  1 zu/cam1/proxy @192.168.0.190 !!  640x360    0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 18  déconnecté
+  2 zu/cam1/main @192.168.0.190  !! 1920x1080   0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 60  déconnecté
+  3 zu/cam1/main @192.168.0.190     1280x720   32.0 i/s  11.04 Mb/s décodage 2.12 ms  pertes TS 0  RTT 43.9 ms, perdus 0, jetés 0, 12.39 Mb/s
+--- t=36 s | composition GPU 5.31 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 14.6 ms, jetées 0
+  1 zu/cam1/proxy @192.168.0.190 !!  640x360    0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 18  déconnecté
+  2 zu/cam1/main @192.168.0.190  !! 1920x1080   0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 60  déconnecté
+  3 zu/cam1/main @192.168.0.190     1280x720   30.0 i/s  10.38 Mb/s décodage 1.33 ms  pertes TS 0  RTT 70.1 ms, perdus 0, jetés 0, 10.75 Mb/s
+--- t=37 s | composition GPU 5.17 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 14.7 ms, jetées 0
+  1 zu/cam1/proxy @192.168.0.190 !!  640x360    0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 18  déconnecté
+  2 zu/cam1/main @192.168.0.190  !! 1920x1080   0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 60  déconnecté
+  3 zu/cam1/main @192.168.0.190     1280x720   30.0 i/s  10.02 Mb/s décodage 1.34 ms  pertes TS 0  RTT 29.4 ms, perdus 0, jetés 0, 10.48 Mb/s
+--- t=38 s | composition GPU 5.60 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 14.4 ms, jetées 0
+  1 zu/cam1/proxy @192.168.0.190 !!  640x360    0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 18  déconnecté
+  2 zu/cam1/main @192.168.0.190  !! 1920x1080   0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 60  déconnecté
+  3 zu/cam1/main @192.168.0.190     1280x720   30.1 i/s  10.52 Mb/s décodage 1.54 ms  pertes TS 0  RTT 28.8 ms, perdus 0, jetés 0, 10.90 Mb/s
+--- t=39 s | composition GPU 5.03 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 14.4 ms, jetées 0
+  1 zu/cam1/proxy @192.168.0.190 !!  640x360    0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 18  déconnecté
+  2 zu/cam1/main @192.168.0.190  !! 1920x1080   0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 60  déconnecté
+  3 zu/cam1/main @192.168.0.190     1280x720   26.8 i/s   9.80 Mb/s décodage 1.32 ms  pertes TS 0  RTT 62.8 ms, perdus 0, jetés 0, 9.29 Mb/s
+--- t=40 s | composition GPU 4.51 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 15.7 ms, jetées 0
+  1 zu/cam1/proxy @192.168.0.190 !!  640x360    0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 18  déconnecté
+  2 zu/cam1/main @192.168.0.190  !! 1920x1080   0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 60  déconnecté
+  3 zu/cam1/main @192.168.0.190     1280x720   33.2 i/s  11.10 Mb/s décodage 1.36 ms  pertes TS 0  RTT 53.8 ms, perdus 62, jetés 0, 12.79 Mb/s
+--- t=41 s | composition GPU 3.80 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 15.6 ms, jetées 0
+  1 zu/cam1/proxy @192.168.0.190 !!  640x360    0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 18  déconnecté
+  2 zu/cam1/main @192.168.0.190  !! 1920x1080   0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 60  déconnecté
+  3 zu/cam1/main @192.168.0.190     1280x720   30.1 i/s  10.32 Mb/s décodage 1.29 ms  pertes TS 0  RTT 31.6 ms, perdus 0, jetés 0, 10.09 Mb/s
+--- t=42 s | composition GPU 4.65 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 15.0 ms, jetées 0
+  1 zu/cam1/proxy @192.168.0.190 !!  640x360    0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 18  déconnecté
+  2 zu/cam1/main @192.168.0.190  !! 1920x1080   0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 60  déconnecté
+  3 zu/cam1/main @192.168.0.190     1280x720   29.9 i/s  10.54 Mb/s décodage 2.26 ms  pertes TS 0  RTT 62.7 ms, perdus 0, jetés 0, 11.54 Mb/s
+--- t=43 s | composition GPU 5.46 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 14.8 ms, jetées 0
+  1 zu/cam1/proxy @192.168.0.190 !!  640x360    0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 18  déconnecté
+  2 zu/cam1/main @192.168.0.190  !! 1920x1080   0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 60  déconnecté
+  3 zu/cam1/main @192.168.0.190     1280x720   29.1 i/s  10.05 Mb/s décodage 2.71 ms  pertes TS 0  RTT 34.6 ms, perdus 0, jetés 0, 10.47 Mb/s
+--- t=44 s | composition GPU 4.44 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 15.2 ms, jetées 0
+  1 zu/cam1/proxy @192.168.0.190 !!  640x360    0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 18  déconnecté
+  2 zu/cam1/main @192.168.0.190  !! 1920x1080   0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 60  déconnecté
+  3 zu/cam1/main @192.168.0.190     1280x720   29.0 i/s  10.18 Mb/s décodage 1.98 ms  pertes TS 0  RTT 57.7 ms, perdus 0, jetés 0, 9.59 Mb/s
+--- t=45 s | composition GPU 3.71 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 15.2 ms, jetées 0
+  1 zu/cam1/proxy @192.168.0.190 !!  640x360    0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 18  déconnecté
+  2 zu/cam1/main @192.168.0.190  !! 1920x1080   0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 60  déconnecté
+  3 zu/cam1/main @192.168.0.190     1280x720   32.1 i/s  10.95 Mb/s décodage 1.49 ms  pertes TS 0  RTT 172.7 ms, perdus 0, jetés 0, 11.52 Mb/s
+--- t=46 s | composition GPU 3.43 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 15.1 ms, jetées 0
+  1 zu/cam1/proxy @192.168.0.190 !!  640x360    0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 18  déconnecté
+  2 zu/cam1/main @192.168.0.190  !! 1920x1080   0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 60  déconnecté
+  3 zu/cam1/main @192.168.0.190     1280x720   18.0 i/s   5.97 Mb/s décodage 1.67 ms  pertes TS 0  RTT 345.1 ms, perdus 0, jetés 0, 5.84 Mb/s
+[zu/cam1/main @192.168.0.190] déconnecté : Connection was broken
+--- t=47 s | composition GPU 5.20 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 14.8 ms, jetées 0
+  1 zu/cam1/proxy @192.168.0.190 !!  640x360    0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 18  déconnecté
+  2 zu/cam1/main @192.168.0.190  !! 1920x1080   0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 60  déconnecté
+  3 zu/cam1/main @192.168.0.190  !! 1280x720   23.0 i/s   8.61 Mb/s décodage 2.93 ms  pertes TS 10  déconnecté
+--- t=48 s | composition GPU 4.28 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 15.1 ms, jetées 0
+  1 zu/cam1/proxy @192.168.0.190 !!  640x360    0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 18  déconnecté
+  2 zu/cam1/main @192.168.0.190  !! 1920x1080   0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 60  déconnecté
+  3 zu/cam1/main @192.168.0.190  !! 1280x720    0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 10  déconnecté
+[srt] connexion acceptée : zu/cam1/main @192.168.0.190 (streamid "#!::r=zu/cam1/main,m=publish")
+[zu/cam1/main @192.168.0.190] décodeur matériel prêt : 1280x720 (profil 100, niveau 31)
+--- t=49 s | composition GPU 4.91 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 14.8 ms, jetées 0
+  1 zu/cam1/proxy @192.168.0.190 !!  640x360    0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 18  déconnecté
+  2 zu/cam1/main @192.168.0.190  !! 1920x1080   0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 60  déconnecté
+  3 zu/cam1/main @192.168.0.190  !! 1280x720    0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 10  déconnecté
+  4 zu/cam1/main @192.168.0.190     1280x720    5.0 i/s   2.36 Mb/s décodage 14.78 ms  pertes TS 0  RTT 149.6 ms, perdus 0, jetés 0, 3.66 Mb/s
+--- t=50 s | composition GPU 7.01 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 14.7 ms, jetées 0
+  1 zu/cam1/proxy @192.168.0.190 !!  640x360    0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 18  déconnecté
+  2 zu/cam1/main @192.168.0.190  !! 1920x1080   0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 60  déconnecté
+  3 zu/cam1/main @192.168.0.190  !! 1280x720    0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 10  déconnecté
+  4 zu/cam1/main @192.168.0.190     1280x720   31.1 i/s  10.81 Mb/s décodage 1.78 ms  pertes TS 0  RTT 84.9 ms, perdus 0, jetés 0, 11.66 Mb/s
+--- t=51 s | composition GPU 6.61 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 14.9 ms, jetées 0
+  1 zu/cam1/proxy @192.168.0.190 !!  640x360    0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 18  déconnecté
+  2 zu/cam1/main @192.168.0.190  !! 1920x1080   0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 60  déconnecté
+  3 zu/cam1/main @192.168.0.190  !! 1280x720    0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 10  déconnecté
+  4 zu/cam1/main @192.168.0.190     1280x720   30.0 i/s  10.25 Mb/s décodage 1.38 ms  pertes TS 0  RTT 71.0 ms, perdus 0, jetés 0, 11.07 Mb/s
+--- t=52 s | composition GPU 6.66 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 14.8 ms, jetées 0
+  1 zu/cam1/proxy @192.168.0.190 !!  640x360    0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 18  déconnecté
+  2 zu/cam1/main @192.168.0.190  !! 1920x1080   0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 60  déconnecté
+  3 zu/cam1/main @192.168.0.190  !! 1280x720    0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 10  déconnecté
+  4 zu/cam1/main @192.168.0.190     1280x720   30.0 i/s  10.35 Mb/s décodage 1.50 ms  pertes TS 0  RTT 27.1 ms, perdus 0, jetés 0, 10.71 Mb/s
+--- t=53 s | composition GPU 7.14 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 14.2 ms, jetées 0
+  1 zu/cam1/proxy @192.168.0.190 !!  640x360    0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 18  déconnecté
+  2 zu/cam1/main @192.168.0.190  !! 1920x1080   0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 60  déconnecté
+  3 zu/cam1/main @192.168.0.190  !! 1280x720    0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 10  déconnecté
+  4 zu/cam1/main @192.168.0.190     1280x720   29.9 i/s  10.40 Mb/s décodage 1.80 ms  pertes TS 0  RTT 62.1 ms, perdus 0, jetés 0, 10.92 Mb/s
+--- t=54 s | composition GPU 7.49 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 13.8 ms, jetées 0
+  1 zu/cam1/proxy @192.168.0.190 !!  640x360    0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 18  déconnecté
+  2 zu/cam1/main @192.168.0.190  !! 1920x1080   0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 60  déconnecté
+  3 zu/cam1/main @192.168.0.190  !! 1280x720    0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 10  déconnecté
+  4 zu/cam1/main @192.168.0.190     1280x720   30.1 i/s  10.19 Mb/s décodage 3.69 ms  pertes TS 0  RTT 167.7 ms, perdus 0, jetés 0, 10.39 Mb/s
+--- t=55 s | composition GPU 6.87 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 14.5 ms, jetées 0
+  1 zu/cam1/proxy @192.168.0.190 !!  640x360    0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 18  déconnecté
+  2 zu/cam1/main @192.168.0.190  !! 1920x1080   0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 60  déconnecté
+  3 zu/cam1/main @192.168.0.190  !! 1280x720    0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 10  déconnecté
+  4 zu/cam1/main @192.168.0.190     1280x720   30.0 i/s  10.47 Mb/s décodage 1.38 ms  pertes TS 0  RTT 36.1 ms, perdus 0, jetés 0, 10.81 Mb/s
+--- t=56 s | composition GPU 7.03 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 14.6 ms, jetées 0
+  1 zu/cam1/proxy @192.168.0.190 !!  640x360    0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 18  déconnecté
+  2 zu/cam1/main @192.168.0.190  !! 1920x1080   0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 60  déconnecté
+  3 zu/cam1/main @192.168.0.190  !! 1280x720    0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 10  déconnecté
+  4 zu/cam1/main @192.168.0.190     1280x720   30.0 i/s  10.41 Mb/s décodage 1.41 ms  pertes TS 0  RTT 26.7 ms, perdus 0, jetés 0, 10.85 Mb/s
+--- t=57 s | composition GPU 7.59 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 14.6 ms, jetées 0
+  1 zu/cam1/proxy @192.168.0.190 !!  640x360    0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 18  déconnecté
+  2 zu/cam1/main @192.168.0.190  !! 1920x1080   0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 60  déconnecté
+  3 zu/cam1/main @192.168.0.190  !! 1280x720    0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 10  déconnecté
+  4 zu/cam1/main @192.168.0.190     1280x720   30.1 i/s  10.42 Mb/s décodage 1.50 ms  pertes TS 0  RTT 31.6 ms, perdus 0, jetés 0, 10.76 Mb/s
+--- t=58 s | composition GPU 6.87 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 14.5 ms, jetées 0
+  1 zu/cam1/proxy @192.168.0.190 !!  640x360    0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 18  déconnecté
+  2 zu/cam1/main @192.168.0.190  !! 1920x1080   0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 60  déconnecté
+  3 zu/cam1/main @192.168.0.190  !! 1280x720    0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 10  déconnecté
+  4 zu/cam1/main @192.168.0.190     1280x720   29.9 i/s  10.21 Mb/s décodage 1.40 ms  pertes TS 0  RTT 45.4 ms, perdus 0, jetés 0, 10.63 Mb/s
+--- t=59 s | composition GPU 6.95 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 14.5 ms, jetées 0
+  1 zu/cam1/proxy @192.168.0.190 !!  640x360    0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 18  déconnecté
+  2 zu/cam1/main @192.168.0.190  !! 1920x1080   0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 60  déconnecté
+  3 zu/cam1/main @192.168.0.190  !! 1280x720    0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 10  déconnecté
+  4 zu/cam1/main @192.168.0.190     1280x720   30.0 i/s  10.49 Mb/s décodage 1.39 ms  pertes TS 0  RTT 27.9 ms, perdus 0, jetés 0, 10.79 Mb/s
+--- t=60 s | composition GPU 6.95 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 14.3 ms, jetées 0
+  1 zu/cam1/proxy @192.168.0.190 !!  640x360    0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 18  déconnecté
+  2 zu/cam1/main @192.168.0.190  !! 1920x1080   0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 60  déconnecté
+  3 zu/cam1/main @192.168.0.190  !! 1280x720    0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 10  déconnecté
+  4 zu/cam1/main @192.168.0.190     1280x720   30.1 i/s  10.39 Mb/s décodage 1.30 ms  pertes TS 0  RTT 65.9 ms, perdus 0, jetés 0, 10.63 Mb/s
+--- t=61 s | composition GPU 5.56 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 14.6 ms, jetées 0
+  1 zu/cam1/proxy @192.168.0.190 !!  640x360    0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 18  déconnecté
+  2 zu/cam1/main @192.168.0.190  !! 1920x1080   0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 60  déconnecté
+  3 zu/cam1/main @192.168.0.190  !! 1280x720    0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 10  déconnecté
+  4 zu/cam1/main @192.168.0.190     1280x720   29.9 i/s  10.31 Mb/s décodage 1.10 ms  pertes TS 0  RTT 47.1 ms, perdus 0, jetés 0, 10.83 Mb/s
+--- t=62 s | composition GPU 7.50 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 14.5 ms, jetées 0
+  1 zu/cam1/proxy @192.168.0.190 !!  640x360    0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 18  déconnecté
+  2 zu/cam1/main @192.168.0.190  !! 1920x1080   0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 60  déconnecté
+  3 zu/cam1/main @192.168.0.190  !! 1280x720    0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 10  déconnecté
+  4 zu/cam1/main @192.168.0.190     1280x720   29.9 i/s  10.52 Mb/s décodage 1.43 ms  pertes TS 0  RTT 63.3 ms, perdus 0, jetés 0, 10.84 Mb/s
+--- t=63 s | composition GPU 7.26 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 14.4 ms, jetées 0
+  1 zu/cam1/proxy @192.168.0.190 !!  640x360    0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 18  déconnecté
+  2 zu/cam1/main @192.168.0.190  !! 1920x1080   0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 60  déconnecté
+  3 zu/cam1/main @192.168.0.190  !! 1280x720    0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 10  déconnecté
+  4 zu/cam1/main @192.168.0.190     1280x720   30.0 i/s  10.35 Mb/s décodage 1.40 ms  pertes TS 0  RTT 29.3 ms, perdus 0, jetés 0, 10.96 Mb/s
+--- t=64 s | composition GPU 7.61 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 14.4 ms, jetées 0
+  1 zu/cam1/proxy @192.168.0.190 !!  640x360    0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 18  déconnecté
+  2 zu/cam1/main @192.168.0.190  !! 1920x1080   0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 60  déconnecté
+  3 zu/cam1/main @192.168.0.190  !! 1280x720    0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 10  déconnecté
+  4 zu/cam1/main @192.168.0.190     1280x720   30.0 i/s  10.50 Mb/s décodage 1.49 ms  pertes TS 0  RTT 41.2 ms, perdus 0, jetés 0, 10.78 Mb/s
+--- t=65 s | composition GPU 8.34 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 14.6 ms, jetées 0
+  1 zu/cam1/proxy @192.168.0.190 !!  640x360    0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 18  déconnecté
+  2 zu/cam1/main @192.168.0.190  !! 1920x1080   0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 60  déconnecté
+  3 zu/cam1/main @192.168.0.190  !! 1280x720    0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 10  déconnecté
+  4 zu/cam1/main @192.168.0.190     1280x720   30.0 i/s  10.36 Mb/s décodage 1.43 ms  pertes TS 0  RTT 52.8 ms, perdus 0, jetés 0, 10.44 Mb/s
+--- t=66 s | composition GPU 10.84 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 19.1 ms, jetées 0
+  1 zu/cam1/proxy @192.168.0.190 !!  640x360    0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 18  déconnecté
+  2 zu/cam1/main @192.168.0.190  !! 1920x1080   0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 60  déconnecté
+  3 zu/cam1/main @192.168.0.190  !! 1280x720    0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 10  déconnecté
+  4 zu/cam1/main @192.168.0.190     1280x720   29.6 i/s  10.31 Mb/s décodage 2.69 ms  pertes TS 0  RTT 143.6 ms, perdus 0, jetés 0, 11.03 Mb/s
+--- t=67 s | composition GPU 6.36 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 20.9 ms, jetées 0
+  1 zu/cam1/proxy @192.168.0.190 !!  640x360    0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 18  déconnecté
+  2 zu/cam1/main @192.168.0.190  !! 1920x1080   0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 60  déconnecté
+  3 zu/cam1/main @192.168.0.190  !! 1280x720    0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 10  déconnecté
+  4 zu/cam1/main @192.168.0.190     1280x720   30.0 i/s  10.22 Mb/s décodage 1.34 ms  pertes TS 0  RTT 62.5 ms, perdus 0, jetés 0, 10.52 Mb/s
+--- t=68 s | composition GPU 6.15 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 19.2 ms, jetées 0
+  1 zu/cam1/proxy @192.168.0.190 !!  640x360    0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 18  déconnecté
+  2 zu/cam1/main @192.168.0.190  !! 1920x1080   0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 60  déconnecté
+  3 zu/cam1/main @192.168.0.190  !! 1280x720    0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 10  déconnecté
+  4 zu/cam1/main @192.168.0.190     1280x720   30.6 i/s  10.78 Mb/s décodage 1.34 ms  pertes TS 0  RTT 48.8 ms, perdus 0, jetés 0, 10.70 Mb/s
+--- t=69 s | composition GPU 5.61 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 16.5 ms, jetées 0
+  1 zu/cam1/proxy @192.168.0.190 !!  640x360    0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 18  déconnecté
+  2 zu/cam1/main @192.168.0.190  !! 1920x1080   0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 60  déconnecté
+  3 zu/cam1/main @192.168.0.190  !! 1280x720    0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 10  déconnecté
+  4 zu/cam1/main @192.168.0.190     1280x720   29.8 i/s  10.35 Mb/s décodage 1.14 ms  pertes TS 0  RTT 59.9 ms, perdus 0, jetés 0, 11.12 Mb/s
+--- t=70 s | composition GPU 7.23 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 15.9 ms, jetées 0
+  1 zu/cam1/proxy @192.168.0.190 !!  640x360    0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 18  déconnecté
+  2 zu/cam1/main @192.168.0.190  !! 1920x1080   0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 60  déconnecté
+  3 zu/cam1/main @192.168.0.190  !! 1280x720    0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 10  déconnecté
+  4 zu/cam1/main @192.168.0.190     1280x720   30.0 i/s  10.40 Mb/s décodage 1.48 ms  pertes TS 0  RTT 17.3 ms, perdus 0, jetés 0, 10.65 Mb/s
+--- t=71 s | composition GPU 7.22 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 15.1 ms, jetées 0
+  1 zu/cam1/proxy @192.168.0.190 !!  640x360    0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 18  déconnecté
+  2 zu/cam1/main @192.168.0.190  !! 1920x1080   0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 60  déconnecté
+  3 zu/cam1/main @192.168.0.190  !! 1280x720    0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 10  déconnecté
+  4 zu/cam1/main @192.168.0.190     1280x720   30.0 i/s  10.36 Mb/s décodage 1.42 ms  pertes TS 0  RTT 14.7 ms, perdus 0, jetés 0, 10.74 Mb/s
+--- t=72 s | composition GPU 6.83 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 14.7 ms, jetées 0
+  1 zu/cam1/proxy @192.168.0.190 !!  640x360    0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 18  déconnecté
+  2 zu/cam1/main @192.168.0.190  !! 1920x1080   0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 60  déconnecté
+  3 zu/cam1/main @192.168.0.190  !! 1280x720    0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 10  déconnecté
+  4 zu/cam1/main @192.168.0.190     1280x720   30.0 i/s  10.41 Mb/s décodage 1.36 ms  pertes TS 0  RTT 17.4 ms, perdus 0, jetés 0, 10.78 Mb/s
+--- t=73 s | composition GPU 7.09 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 14.5 ms, jetées 0
+  1 zu/cam1/proxy @192.168.0.190 !!  640x360    0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 18  déconnecté
+  2 zu/cam1/main @192.168.0.190  !! 1920x1080   0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 60  déconnecté
+  3 zu/cam1/main @192.168.0.190  !! 1280x720    0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 10  déconnecté
+  4 zu/cam1/main @192.168.0.190     1280x720   29.9 i/s  10.38 Mb/s décodage 1.37 ms  pertes TS 0  RTT 28.9 ms, perdus 0, jetés 0, 10.76 Mb/s
+--- t=74 s | composition GPU 6.83 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 15.0 ms, jetées 0
+  1 zu/cam1/proxy @192.168.0.190 !!  640x360    0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 18  déconnecté
+  2 zu/cam1/main @192.168.0.190  !! 1920x1080   0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 60  déconnecté
+  3 zu/cam1/main @192.168.0.190  !! 1280x720    0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 10  déconnecté
+  4 zu/cam1/main @192.168.0.190     1280x720   30.0 i/s  10.53 Mb/s décodage 1.29 ms  pertes TS 0  RTT 20.9 ms, perdus 0, jetés 0, 11.01 Mb/s
+--- t=75 s | composition GPU 6.72 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 15.3 ms, jetées 0
+  1 zu/cam1/proxy @192.168.0.190 !!  640x360    0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 18  déconnecté
+  2 zu/cam1/main @192.168.0.190  !! 1920x1080   0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 60  déconnecté
+  3 zu/cam1/main @192.168.0.190  !! 1280x720    0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 10  déconnecté
+  4 zu/cam1/main @192.168.0.190     1280x720   30.0 i/s  10.51 Mb/s décodage 1.51 ms  pertes TS 0  RTT 25.9 ms, perdus 0, jetés 0, 10.80 Mb/s
+--- t=76 s | composition GPU 6.67 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 14.9 ms, jetées 0
+  1 zu/cam1/proxy @192.168.0.190 !!  640x360    0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 18  déconnecté
+  2 zu/cam1/main @192.168.0.190  !! 1920x1080   0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 60  déconnecté
+  3 zu/cam1/main @192.168.0.190  !! 1280x720    0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 10  déconnecté
+  4 zu/cam1/main @192.168.0.190     1280x720   30.0 i/s  10.33 Mb/s décodage 1.41 ms  pertes TS 0  RTT 16.8 ms, perdus 0, jetés 0, 10.20 Mb/s
+--- t=77 s | composition GPU 6.68 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 15.1 ms, jetées 0
+  1 zu/cam1/proxy @192.168.0.190 !!  640x360    0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 18  déconnecté
+  2 zu/cam1/main @192.168.0.190  !! 1920x1080   0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 60  déconnecté
+  3 zu/cam1/main @192.168.0.190  !! 1280x720    0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 10  déconnecté
+  4 zu/cam1/main @192.168.0.190     1280x720   30.0 i/s  10.73 Mb/s décodage 1.49 ms  pertes TS 0  RTT 19.5 ms, perdus 0, jetés 0, 11.44 Mb/s
+--- t=78 s | composition GPU 7.10 ms | PROGRAM = source 1 | encodeur 30 i/s, latence 15.2 ms, jetées 0
+  1 zu/cam1/proxy @192.168.0.190 !!  640x360    0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 18  déconnecté
+  2 zu/cam1/main @192.168.0.190  !! 1920x1080   0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 60  déconnecté
+  3 zu/cam1/main @192.168.0.190  !! 1280x720    0.0 i/s   0.00 Mb/s décodage 0.00 ms  pertes TS 10  déconnecté
+  4 zu/cam1/main @192.168.0.190     1280x720   30.1 i/s  10.09 Mb/s décodage 1.96 ms  pertes TS 0  RTT 17.2 ms, perdus 0, jetés 0, 10.53 Mb/s

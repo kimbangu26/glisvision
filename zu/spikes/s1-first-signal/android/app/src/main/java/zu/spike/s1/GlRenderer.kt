@@ -147,7 +147,9 @@ class GlRenderer(
         quad.position(0)
         GLES20.glVertexAttribPointer(aPos, 2, GLES20.GL_FLOAT, false, 16, quad)
         GLES20.glEnableVertexAttribArray(aPos)
-        quad.position(2)
+        // ByteBuffer : la position est en OCTETS. Les coordonnées de texture commencent après 2 floats = 8 octets.
+        // (Avec position(2), toute l'image prenait la couleur d'un seul pixel de la caméra.)
+        quad.position(2 * 4)
         GLES20.glVertexAttribPointer(aTex, 2, GLES20.GL_FLOAT, false, 16, quad)
         GLES20.glEnableVertexAttribArray(aTex)
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
