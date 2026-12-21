@@ -31,6 +31,7 @@ class Ui {
 public:
     bool init(GpuContext& gpu, ID3D11Texture2D* target);
     void begin();
+    void clear(Color c);   // entre begin() et end() ; {0,0,0,0} : transparent
     void end();
 
     void fill(D2D1_RECT_F r, Color c, float radius = 0);

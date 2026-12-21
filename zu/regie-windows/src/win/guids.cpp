@@ -12,3 +12,7 @@
 #include <mfidl.h>
 #include <mftransform.h>
 #include <wmcodecdsp.h>
+#include <mfidl.h>
+#include <mfreadwrite.h>
+#include <wincodec.h>
+#include <mmdeviceapi.h>

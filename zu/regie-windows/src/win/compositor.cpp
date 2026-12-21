@@ -127,7 +127,7 @@ void Compositor::outline(ID3D11Texture2D* bgra, RECT r, int t, float red, float 
 }
 
 bool Compositor::blit(const DecodedFrame& f, ID3D11Texture2D* dstBgra, RECT dst) {
-    Vp* vp = processor(f.width, f.height, false);
+    Vp* vp = processor(f.width, f.height, f.rgb);
     if (!vp) return false;
     ID3D11VideoProcessorOutputView* ov = outputView(*vp, dstBgra);
     if (!ov) return false;

@@ -66,6 +66,12 @@ protected:
     // Décode une unité d'accès (initialise le décodeur sur le premier SPS rencontré).
     void decodeAu(const uint8_t* au, size_t n, int64_t pts90k);
     virtual std::string transportStats() { return {}; }
+    // Publie une image produite autrement que par le décodeur TS (fichiers vidéo, images).
+    void publish(FramePtr f) {
+        ++frames_;
+        std::lock_guard<std::mutex> lk(mu_);
+        latest_ = std::move(f);
+    }
 
     GpuContext& gpu_;
     std::string label_;

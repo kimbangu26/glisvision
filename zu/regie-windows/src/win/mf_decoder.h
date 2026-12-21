@@ -16,6 +16,7 @@ struct DecodedFrame {
     UINT subresource = 0;              // tranche du tableau
     int width = 0, height = 0;         // dimensions utiles (après recadrage)
     int64_t pts90k = 0;
+    bool rgb = false;                  // BGRA (image fixe) au lieu de NV12
 };
 using FramePtr = std::shared_ptr<DecodedFrame>;
 

@@ -39,6 +39,7 @@ bool Ui::init(GpuContext& gpu, ID3D11Texture2D* target) {
 }
 
 void Ui::begin() { rt_->BeginDraw(); }
+void Ui::clear(Color c) { rt_->Clear(D2D1::ColorF(c.r, c.g, c.b, c.a)); }
 
 void Ui::end() {
     const HRESULT hr = rt_->EndDraw();
@@ -89,7 +90,7 @@ V vs(uint id : SV_VertexID) {
     o.pos = float4(uv.x * 2 - 1, 1 - uv.y * 2, 0, 1);
     return o;
 }
-float4 ps(V i) : SV_Target { return float4(tex.Sample(smp, i.uv).rgb, alpha.x); }
+float4 ps(V i) : SV_Target { return tex.Sample(smp, i.uv) * alpha.x; }   // alpha prémultiplié
 )";
 
 using D3DCompileFn = HRESULT(WINAPI*)(LPCVOID, SIZE_T, LPCSTR, const D3D_SHADER_MACRO*, ID3DInclude*, LPCSTR, LPCSTR, UINT, UINT,
@@ -130,7 +131,7 @@ bool Quad::init(GpuContext& gpu) {
     D3D11_BLEND_DESC bl{};
     auto& t = bl.RenderTarget[0];
     t.BlendEnable = TRUE;
-    t.SrcBlend = D3D11_BLEND_SRC_ALPHA;
+    t.SrcBlend = D3D11_BLEND_ONE;
     t.DestBlend = D3D11_BLEND_INV_SRC_ALPHA;
     t.BlendOp = D3D11_BLEND_OP_ADD;
     t.SrcBlendAlpha = D3D11_BLEND_ONE;
