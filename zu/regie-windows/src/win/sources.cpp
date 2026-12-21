@@ -33,7 +33,44 @@ void Source::feedTs(const uint8_t* p, size_t n) {
     demux_->push(p, n);
 }
 
+double Source::replayClock() {
+    return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+std::vector<Source::ReplayAu> Source::replayCopy(double t0, double t1) {
+    std::lock_guard<std::mutex> lk(replayMu_);
+    std::vector<ReplayAu> out;
+    if (replay_.empty()) return out;
+    // départ : dernière image clé avec SPS à ou avant t0, sinon la première après
+    size_t start = replay_.size();
+    for (size_t i = 0; i < replay_.size(); ++i) {
+        const ReplayAu& a = replay_[i];
+        if (!a.key) continue;
+        SpsInfo s;
+        if (!findSps(a.data->data(), a.data->size(), s)) continue;
+        if (a.t <= t0 || start == replay_.size()) start = i;
+        if (a.t > t0) break;
+    }
+    for (size_t i = start; i < replay_.size() && replay_[i].t <= t1; ++i) out.push_back(replay_[i]);
+    return out;
+}
+
+double Source::replayOldest() {
+    std::lock_guard<std::mutex> lk(replayMu_);
+    return replay_.empty() ? 0 : replay_.front().t;
+}
+
 void Source::decodeAu(const uint8_t* au, size_t n, int64_t pts90k) {
+    if (keepReplay) {
+        ReplayAu r;
+        r.data = std::make_shared<const std::vector<uint8_t>>(au, au + n);
+        r.pts = pts90k;
+        r.t = replayClock();
+        r.key = isKeyFrame(au, n);
+        std::lock_guard<std::mutex> lk(replayMu_);
+        replay_.push_back(std::move(r));
+        while (!replay_.empty() && replay_.front().t < replay_.back().t - kReplaySeconds) replay_.pop_front();
+    }
     if (decoderFailed_) return;
     if (!decoder_) {
         // On attend une image clé portant le SPS pour connaître la taille.
@@ -254,6 +291,7 @@ void SrtListener::run() {
         label += std::string(" @") + ip;
         std::printf("[srt] connexion acceptée : %s (streamid \"%s\")\n", label.c_str(), id.c_str());
         auto src = std::make_unique<SrtSource>(*gpu_, label, c);
+        if (label.find("/proxy") != std::string::npos) src->keepReplay = false;
         src->streamId = id;
         onSource_(std::move(src));
     }
@@ -272,5 +310,14 @@ namespace zu {
 bool SrtSource::sendControl(const std::string& msg) {
     if (!connected_ || !running_) return false;
     return srt_sendmsg2(sock_, msg.data(), int(msg.size()), nullptr) != SRT_ERROR;
+}
+}  // namespace zu
+
+namespace zu {
+size_t Source::replayBytes() {
+    std::lock_guard<std::mutex> lk(replayMu_);
+    size_t b = 0;
+    for (auto& a : replay_) b += a.data->size();
+    return b;
 }
 }  // namespace zu

@@ -46,7 +46,8 @@ add_executable(zu_regie WIN32
     src/win/mf_decoder.cpp
     src/win/compositor.cpp
     src/win/mf_encoder.cpp
-    src/win/sources.cpp)
+    src/win/sources.cpp
+    src/win/replay.cpp)
 target_compile_definitions(zu_regie PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
 target_include_directories(zu_regie PRIVATE
     ${srt_SOURCE_DIR}/srtcore ${srt_SOURCE_DIR}/common ${srt_BINARY_DIR})

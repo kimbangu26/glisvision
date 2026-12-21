@@ -40,6 +40,7 @@
 #include "mixer.h"
 #include "qr.h"
 #include "sources.h"
+#include "replay.h"
 #include "ui.h"
 
 #include <commdlg.h>
@@ -320,6 +321,7 @@ struct Camera {
     Source* main = nullptr;
     Source* proxy = nullptr;
     VideoFileSource* video = nullptr;   // médias vidéo : position de lecture
+    bool replay = false;      // lecteur Instant Replay
     std::wstring path;        // médias : fichier
     SourceStats stats;        // flux principal, mis à jour chaque seconde
     double rttMs = -1;
@@ -481,6 +483,19 @@ struct Registry {
         c.path = path;
         c.main = s.get();
         c.video = video;
+        std::lock_guard<std::mutex> lk(mu);
+        cams.push_back(c);
+        owned.push_back(std::move(s));
+    }
+
+    // Lecteur de replay : une source « REPLAY » ajoutée en fin de liste à la première utilisation.
+    void addReplay(std::unique_ptr<Source> s) {
+        Camera c;
+        c.id = "replay";
+        c.name = L"REPLAY";
+        c.media = true;
+        c.replay = true;
+        c.main = s.get();
         std::lock_guard<std::mutex> lk(mu);
         cams.push_back(c);
         owned.push_back(std::move(s));
@@ -751,7 +766,7 @@ HWND createWindow() {
     RegisterClassW(&wc);
     RECT r{0, 0, W * 2 / 3, H * 2 / 3};
     AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
-    return CreateWindowExW(WS_EX_ACCEPTFILES, L"ZuRegie", L"Zu Régie v0.3.7", WS_OVERLAPPEDWINDOW | WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT,
+    return CreateWindowExW(WS_EX_ACCEPTFILES, L"ZuRegie", L"Zu Régie v0.3.8", WS_OVERLAPPEDWINDOW | WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT,
                            r.right - r.left, r.bottom - r.top, nullptr, nullptr, wc.hInstance, nullptr);
 }
 
@@ -1284,6 +1299,26 @@ const RECT kKTrig{1510, 84, 1908, 420};
 const RECT kKKey{1810, 120, 1890, 160};
 const RECT kKShort{1510, 432, 1908, 1068};
 
+// --- écran Instant Replay (maquette 11)
+const RECT kRepBtn{1080, 12, 1196, 48};     // bouton « Replay » dans la barre de la régie
+const RECT kRMain{12, 84, 1150, 836};
+const RECT kRVideo{30, 128, 1132, 748};
+const RECT kRBar{100, 762, 1060, 784};
+const RECT kRIn{30, 792, 214, 830}, kROut{222, 792, 406, 830};
+RECT repSpeedBtn(int k) { return RECT{512 + k * 92, 792, 596 + k * 92, 830}; }
+const RECT kRBuf{12, 848, 1150, 1068};
+constexpr float kRLaneX0 = 250, kRLaneX1 = 1132;
+const RECT kRQuick{1162, 84, 1908, 560};
+RECT repBackBtn(int k) { return RECT{1180 + (k % 2) * 360, 124 + (k / 2) * 86, 1530 + (k % 2) * 360, 200 + (k / 2) * 86}; }
+const RECT kRAir{1180, 302, 1890, 374}, kRLive{1180, 386, 1890, 446};
+const RECT kRBadge{1180, 458, 1890, 496}, kRAuto{1180, 504, 1890, 542};
+const RECT kRClips{1162, 572, 1908, 1068};
+const RECT kRSave{1700, 586, 1890, 630};
+RECT clipRow(int i) { return RECT{1180, 646 + i * 54, 1890, 694 + i * 54}; }
+constexpr int kClipMax = 6;
+const int kRepBacks[4] = {5, 10, 15, 30};
+const float kRepSpeeds[4] = {1.f, 0.75f, 0.5f, 0.25f};
+
 struct PendView { std::string key, ip, caps, stat; std::wstring model, cam; int count = 0; };
 
 double cpuPercent() {   // charge du processeur depuis l'appel précédent
@@ -1339,17 +1374,26 @@ int main(int argc, char** argv) {
 
     GpuContext gpu;
     if (!gpu.init(opt.adapter)) return fatal(L"Aucun GPU Direct3D 11 avec décodage vidéo.");
-    std::printf("Zu Régie v0.3.7 — GPU : %s\n", gpu.adapterName.c_str());
+    std::printf("Zu Régie v0.3.8 — GPU : %s\n", gpu.adapterName.c_str());
     Compositor comp;
     if (!comp.init(gpu, W, H)) return fatal(L"Initialisation du compositeur impossible.");
     auto uiTex = comp.createBgra(), mixA = comp.createBgra(), mixB = comp.createBgra(), titleTex = comp.createBgra(),
-         badgeTex = comp.createBgra(), blackTex = comp.createBgra(), chromeTex = comp.createBgra();
-    Ui ui, over, titleUi, badgeUi;   // ui : décor (chromeTex, redessiné ~10 fois/s) ; over : étiquettes sur les vidéos (chaque image)
+         badgeTex = comp.createBgra(), blackTex = comp.createBgra(), chromeTex = comp.createBgra(), repTex = comp.createBgra();
+    Ui ui, over, titleUi, badgeUi, repUi;   // ui : décor (chromeTex, redessiné ~10 fois/s) ; over : étiquettes sur les vidéos (chaque image)
     Quad quad;
     if (!uiTex || !mixA || !mixB || !titleTex || !badgeTex || !blackTex || !chromeTex || !ui.init(gpu, chromeTex.Get()) || !over.init(gpu, uiTex.Get()) || !titleUi.init(gpu, titleTex.Get()) ||
-        !badgeUi.init(gpu, badgeTex.Get()) || !quad.init(gpu))
+        !badgeUi.init(gpu, badgeTex.Get()) || !quad.init(gpu) || !repTex || !repUi.init(gpu, repTex.Get()))
         return fatal(L"Initialisation de l'interface impossible.");
     comp.clear(blackTex.Get());
+    {   // habillage « REPLAY » (maquette 11), en bas à droite de PROGRAM
+        repUi.begin();
+        repUi.clear(Color{0, 0, 0, 0});
+        const float w = repUi.measure(L"REPLAY", Font::Huge) + 70;
+        repUi.fill(rf(float(W) - 96 - w, float(H) - 190, float(W) - 96, float(H) - 96), Color{0.03f, 0.035f, 0.045f, 0.88f}, 10);
+        repUi.fill(rf(float(W) - 96 - w, float(H) - 190, float(W) - 96 - w + 12, float(H) - 96), Color{0.92f, 0.22f, 0.24f, 1}, 4);
+        repUi.text(L"REPLAY", rf(float(W) - 84 - w, float(H) - 190, float(W) - 96, float(H) - 96), Font::Huge, Color{1, 1, 1, 1}, Align::Center);
+        repUi.end();
+    }
     std::vector<ComPtr<ID3D11Texture2D>> nv12Ring;
     for (int i = 0; i < 8; ++i) nv12Ring.push_back(comp.createNv12());
     ComPtr<ID3D11Texture2D> thumbTex;   // vignette des projets (480x270)
@@ -1623,7 +1667,7 @@ int main(int argc, char** argv) {
     auto medList = [&](const std::vector<Camera>& cs) {   // indices des médias visibles avec le filtre
         std::vector<int> v;
         for (int i = 0; i < int(cs.size()); ++i)
-            if (cs[size_t(i)].media && (medFilter == 0 || medKind(cs[size_t(i)]) == medFilter)) v.push_back(i);
+            if (cs[size_t(i)].media && !cs[size_t(i)].replay && (medFilter == 0 || medKind(cs[size_t(i)]) == medFilter)) v.push_back(i);
         return v;
     };
     auto indexByPath = [](const std::vector<Camera>& cs, const std::wstring& p) {
@@ -1823,6 +1867,144 @@ int main(int argc, char** argv) {
         cfg.titles = rows;
         cfg.save();
         say(std::to_wstring(rows.size()) + L" titres importés");
+    };
+    // ------------------------------------------------ instant replay (maquette 11)
+    bool repView = false;
+    ReplayPlayer* player = nullptr;
+    std::string repCam;               // caméra relue (id)
+    double repIn = 0, repOut = 0;     // extrait : heures Source::replayClock()
+    int repBack = 0;                  // dernier bouton « -N s » utilisé
+    float repSpeed = 1.f;
+    bool repBadge = true, repAuto = true;   // habillage REPLAY + transition ; retour au direct à la fin
+    std::string repReturnId;          // caméra à reprendre après le replay
+    auto repAirAt = std::chrono::steady_clock::now();
+    std::map<std::string, std::vector<double>> repMarks;   // repères (touche M) par caméra
+    struct ReplayClip { std::wstring name, camName; std::vector<Source::ReplayAu> aus; double in = 0, out = 0; std::wstring file; };
+    std::vector<ReplayClip> clips;
+    int selClip = -1;                 // extrait chargé depuis un clip enregistré (sinon : tampon de la caméra)
+    int repDrag = 0;                  // 1 : point d'entrée, 2 : point de sortie (glisser sur la frise)
+    float repA = 0;                   // opacité de l'habillage REPLAY à l'antenne
+    auto replayIndex = [&](const std::vector<Camera>& cs) {
+        for (int i = 0; i < int(cs.size()); ++i) if (cs[size_t(i)].replay) return i;
+        return -1;
+    };
+    auto repRange = [&](double& a, double& b) {   // frise : 30 dernières secondes, ou la durée du clip chargé
+        if (selClip >= 0 && selClip < int(clips.size()) && !clips[size_t(selClip)].aus.empty()) {
+            a = clips[size_t(selClip)].aus.front().t;
+            b = clips[size_t(selClip)].aus.back().t;
+        } else {
+            b = Source::replayClock();
+            a = b - Source::kReplaySeconds;
+        }
+    };
+    auto ensurePlayer = [&] {
+        {
+            std::lock_guard<std::mutex> lk(reg.mu);
+            for (auto& c : reg.cams) if (c.replay) return;
+        }
+        auto p = std::make_unique<ReplayPlayer>(gpu);
+        p->speed = repSpeed;
+        player = p.get();
+        reg.addReplay(std::move(p));
+    };
+    // Charge l'extrait [in, out] de la caméra (ou du clip choisi) dans le lecteur.
+    auto loadReplay = [&](const std::vector<Camera>& cs) {
+        ensurePlayer();
+        if (selClip >= 0 && selClip < int(clips.size())) {
+            const ReplayClip& c = clips[size_t(selClip)];
+            repIn = std::clamp(repIn, c.in, c.out);
+            repOut = std::clamp(repOut, repIn + 0.2, c.out);
+            player->load(c.aus, repIn, repOut);
+            return true;
+        }
+        const int i = indexById(cs, repCam);
+        if (i < 0 || !cs[size_t(i)].main) return false;
+        auto aus = cs[size_t(i)].main->replayCopy(repIn, repOut);
+        if (aus.empty()) return false;
+        player->load(std::move(aus), repIn, repOut);
+        return true;
+    };
+    auto firstCamera = [](const std::vector<Camera>& cs) {
+        for (int i = 0; i < int(cs.size()); ++i) if (!cs[size_t(i)].media && cs[size_t(i)].main) return i;
+        return -1;
+    };
+    // « -N s » : les N dernières secondes de la caméra choisie (par défaut celle à l'antenne).
+    auto quickReplay = [&](const std::vector<Camera>& cs, int sec, int pgmNow) {
+        selClip = -1;
+        if (indexById(cs, repCam) < 0) {
+            const int p = pgmNow >= 0 && pgmNow < int(cs.size()) && !cs[size_t(pgmNow)].media ? pgmNow : firstCamera(cs);
+            if (p < 0) { say(L"Aucune caméra connectée : rien à rejouer"); return; }
+            repCam = cs[size_t(p)].id;
+        }
+        const double now = Source::replayClock();
+        repOut = now;
+        repIn = now - sec;
+        repBack = sec;
+        if (!loadReplay(cs)) say(L"Tampon vide pour cette caméra");
+    };
+    auto airReplay = [&](const std::vector<Camera>& cs, int pgmNow) {
+        const int ri = replayIndex(cs);
+        if (ri < 0 || !player || !player->loaded()) { say(L"Choisissez d'abord un extrait (-5 s, -10 s…)"); return; }
+        if (pgmNow == ri) return;
+        if (pgmNow >= 0 && pgmNow < int(cs.size())) repReturnId = cs[size_t(pgmNow)].id;
+        player->loop = false;
+        player->paused = false;
+        player->restart();
+        repAirAt = std::chrono::steady_clock::now();
+        startTransition(ri, repBadge ? cfg.trans : kCut, cfg.autoMs);
+        std::printf("[replay] à l'antenne : %.1f s à %.0f %%\n", repOut - repIn, repSpeed * 100);
+    };
+    auto backToLive = [&](const std::vector<Camera>& cs) {
+        int i = indexById(cs, repReturnId);
+        if (i < 0 || cs[size_t(i)].replay) i = firstCamera(cs);
+        if (i < 0) i = 0;
+        if (player) player->loop = true;
+        startTransition(i, repBadge ? cfg.trans : kCut, cfg.autoMs);
+        std::printf("[replay] retour au direct\n");
+    };
+    auto markNow = [&](const std::vector<Camera>& cs, int pgmNow) {
+        int i = pgmNow >= 0 && pgmNow < int(cs.size()) && !cs[size_t(pgmNow)].media ? pgmNow : indexById(cs, repCam);
+        if (i < 0) i = firstCamera(cs);
+        if (i < 0) return;
+        repMarks[cs[size_t(i)].id].push_back(Source::replayClock());
+        say(L"Repère posé sur " + cs[size_t(i)].name);
+    };
+    auto replayDir = [&] {
+        const std::wstring d = widen(knownFolder(FOLDERID_Documents)) + L"\\Zu\\Replays\\" + cfg.project;
+        SHCreateDirectoryExW(nullptr, d.c_str(), nullptr);
+        return d;
+    };
+    // « Sauver le clip » : copie sans réencodage (fichier .ts) et ajout à la bibliothèque Médias.
+    auto saveClip = [&](const std::vector<Camera>& cs) {
+        if (!player || !player->loaded()) { say(L"Aucun extrait à sauver"); return; }
+        ReplayClip c;
+        c.in = repIn;
+        c.out = repOut;
+        if (selClip >= 0 && selClip < int(clips.size())) {
+            c.aus = clips[size_t(selClip)].aus;
+            c.camName = clips[size_t(selClip)].camName;
+        } else {
+            const int i = indexById(cs, repCam);
+            if (i < 0 || !cs[size_t(i)].main) return;
+            c.aus = cs[size_t(i)].main->replayCopy(repIn, repOut);
+            c.camName = cs[size_t(i)].name;
+        }
+        if (c.aus.empty()) { say(L"Tampon vide"); return; }
+        c.name = L"Replay " + std::to_wstring(clips.size() + 1);
+        SYSTEMTIME st;
+        GetLocalTime(&st);
+        c.file = replayDir() + L"\\" + cfg.project + wfmt(L"_%02u%02u%02u_", st.wHour, st.wMinute, st.wSecond) + c.camName + L".ts";
+        {
+            std::ofstream f(c.file.c_str(), std::ios::binary);
+            TsMuxer mux([&](const uint8_t* d, size_t n) { f.write(reinterpret_cast<const char*>(d), std::streamsize(n)); });
+            const int64_t p0 = c.aus.front().pts;
+            for (auto& a : c.aus)
+                if (a.t <= c.out) mux.writeVideo(a.data->data(), a.data->size(), a.pts - p0 + 90000, a.key);
+        }
+        std::printf("[replay] clip %s : %zu images -> %s\n", narrow(c.name).c_str(), c.aus.size(), narrow(c.file).c_str());
+        const bool added = addMediaFile(gpu, reg, c.file);
+        clips.push_back(std::move(c));
+        say(added ? L"Clip enregistré et ajouté aux Médias" : L"Clip enregistré dans Documents\\Zu\\Replays");
     };
     // ------------------------------------------------ macros & raccourcis (maquette 12)
     bool macView = false;
@@ -2465,7 +2647,7 @@ int main(int argc, char** argv) {
                 ui.text(L"ZU", rf(38, 0, 120, 84), Font::Title, colors::text);
                 ui.text(L"Régie vidéo multicaméra", rf(124, 0, 700, 84), Font::Body, colors::dim);
                 if (std::chrono::steady_clock::now() < statusUntil) ui.text(status, rf(620, 0, 1240, 84), Font::Small, amber, Align::Center);
-                ui.text(L"v0.3.7 · " + hw.windows + L" · " + hw.host, rf(1100, 0, 1680, 84), Font::Mono, colors::dim, Align::Right);
+                ui.text(L"v0.3.8 · " + hw.windows + L" · " + hw.host, rf(1100, 0, 1680, 84), Font::Mono, colors::dim, Align::Right);
                 button(kHFr, L"FR", btn, colors::text);
                 button(kHGear, L"⚙", btn, colors::text, Font::Large);
                 ui.fill(rf(0, 84, W, 85), line);
@@ -2609,6 +2791,93 @@ int main(int argc, char** argv) {
         };
         if (!gEvents.empty()) chromeDirty = true;
         for (const Ev& e : std::exchange(gEvents, {})) {
+            if (repView) {   // ------------------------------------------------ écran Instant Replay
+                if (e.type == Ev::Drop || e.type == Ev::Char) continue;
+                double t0, t1;
+                repRange(t0, t1);
+                const float bw = float(kRBar.right - kRBar.left);
+                auto xToT = [&](int x) { return t0 + (t1 - t0) * std::clamp(double(x - kRBar.left) / bw, 0.0, 1.0); };
+                auto tToX = [&](double t) { return float(kRBar.left) + float((t - t0) / (t1 - t0)) * bw; };
+                if (e.type == Ev::Move) {
+                    if (repDrag == 1) repIn = std::min(xToT(e.x), repOut - 0.3);
+                    else if (repDrag == 2) repOut = std::max(xToT(e.x), repIn + 0.3);
+                    continue;
+                }
+                if (e.type == Ev::Up) {
+                    if (repDrag) { repDrag = 0; loadReplay(cams); }
+                    continue;
+                }
+                if (e.type == Ev::Key) {
+                    const UINT k = e.code;
+                    if (k == VK_ESCAPE) { repView = false; chromeDirty = true; }
+                    else if (k == 'I' && player && player->loaded()) { repIn = std::min(player->position(), repOut - 0.3); loadReplay(cams); }
+                    else if (k == 'O' && player && player->loaded()) { repOut = std::max(player->position(), repIn + 0.3); loadReplay(cams); }
+                    else if (k == 'M') markNow(cams, pgm);
+                    else if (k == VK_SPACE && player) player->paused = !player->paused;
+                    else if (k == VK_RETURN) airReplay(cams, pgm);
+                    else if (k == VK_BACK) backToLive(cams);
+                    else if (k >= '1' && k <= '4') { repSpeed = kRepSpeeds[k - '1']; if (player) player->speed = repSpeed; }
+                    continue;
+                }
+                if (e.type != Ev::Down) continue;
+                const int x = e.x, y = e.y;
+                if (inside(kSBack, x, y)) { repView = false; chromeDirty = true; continue; }
+                bool done = false;
+                for (int k = 0; k < 4; ++k) {
+                    if (inside(repBackBtn(k), x, y)) { quickReplay(cams, kRepBacks[k], pgm); done = true; }
+                    if (inside(repSpeedBtn(k), x, y)) { repSpeed = kRepSpeeds[k]; if (player) player->speed = repSpeed; done = true; }
+                }
+                if (done) continue;
+                if (inside(kRAir, x, y)) { airReplay(cams, pgm); continue; }
+                if (inside(kRLive, x, y)) { if (pgm == replayIndex(cams)) backToLive(cams); continue; }
+                if (inside(kRBadge, x, y)) { repBadge = !repBadge; continue; }
+                if (inside(kRAuto, x, y)) { repAuto = !repAuto; continue; }
+                if (inside(kRSave, x, y)) { saveClip(cams); continue; }
+                if (inside(kRIn, x, y)) { if (player && player->loaded()) { repIn = std::min(player->position(), repOut - 0.3); loadReplay(cams); } continue; }
+                if (inside(kROut, x, y)) { if (player && player->loaded()) { repOut = std::max(player->position(), repIn + 0.3); loadReplay(cams); } continue; }
+                if (inside(kRVideo, x, y)) { if (player) player->paused = !player->paused; continue; }
+                if (inside(RECT{kRBar.left - 10, kRBar.top - 12, kRBar.right + 10, kRBar.bottom + 12}, x, y)) {
+                    if (!player || !player->loaded()) { const double t = xToT(x); repOut = std::min(t1, t + 5); repIn = t; selClip = -1; if (repCam.empty() && firstCamera(cams) >= 0) repCam = cams[size_t(firstCamera(cams))].id; repDrag = 0; loadReplay(cams); continue; }
+                    const float xi = tToX(repIn), xo = tToX(repOut);
+                    repDrag = std::fabs(float(x) - xi) <= std::fabs(float(x) - xo) ? 1 : 2;
+                    if (repDrag == 1) repIn = std::min(xToT(x), repOut - 0.3);
+                    else repOut = std::max(xToT(x), repIn + 0.3);
+                    continue;
+                }
+                for (int i = 0; i < int(clips.size()) && i < kClipMax; ++i) {
+                    if (!inside(clipRow(i), x, y)) continue;
+                    selClip = i;
+                    repIn = clips[size_t(i)].in;
+                    repOut = clips[size_t(i)].out;
+                    loadReplay(cams);
+                    if (e.dbl) airReplay(cams, pgm);
+                    done = true;
+                }
+                if (done) continue;
+                // couloirs des caméras : choisir la caméra ; clic près d'un repère = extrait autour du repère
+                std::vector<int> lanes;
+                for (int i = 0; i < n; ++i) if (!cams[size_t(i)].media && cams[size_t(i)].main) lanes.push_back(i);
+                const float lh = std::min(40.f, 150.f / float(std::max<size_t>(1, lanes.size())));
+                for (size_t l = 0; l < lanes.size(); ++l) {
+                    const float ly = 884.f + float(l) * lh;
+                    if (y < ly || y >= ly + lh || x < 30 || x > kRLaneX1) continue;
+                    const Camera& c = cams[size_t(lanes[l])];
+                    const bool changed = repCam != c.id || selClip >= 0;
+                    repCam = c.id;
+                    selClip = -1;
+                    double b1 = Source::replayClock(), b0 = b1 - Source::kReplaySeconds;
+                    if (x >= kRLaneX0) {
+                        const double t = b0 + (b1 - b0) * double(x - kRLaneX0) / double(kRLaneX1 - kRLaneX0);
+                        double best = 1e9, mk = 0;
+                        for (double m : repMarks[c.id]) if (std::fabs(m - t) < best) { best = std::fabs(m - t); mk = m; }
+                        if (best < 0.8) { repIn = mk - 4; repOut = std::min(b1, mk + 2); }
+                        else if (!player || !player->loaded() || repOut <= repIn) { repIn = t; repOut = std::min(b1, t + 5); }
+                    } else if (repOut <= repIn) { repOut = b1; repIn = b1 - 10; }
+                    if (changed || x >= kRLaneX0) loadReplay(cams);
+                    break;
+                }
+                continue;
+            }
             if (macView) {   // ------------------------------------------------ écran Macros & raccourcis
                 if (e.type == Ev::Drop || e.type == Ev::Move || e.type == Ev::Up) continue;
                 if (cfg.macros.empty()) cfg.defaultMacros();
@@ -3179,6 +3448,7 @@ int main(int argc, char** argv) {
                 } else if (k == 'R' && e.ctrl) toggleRec();
                 else if (k == 'T' && e.ctrl) setTitle(!titleOn);
                 else if (k == 'B') ftb = !ftb;
+                else if (k == 'M') markNow(cams, pgm);
                 else if (k == VK_SPACE && proMode) cut();
                 else if (k == VK_RETURN && proMode) autoPvw();
                 else if (k == VK_ESCAPE && macRun >= 0) stopMacro();
@@ -3205,7 +3475,8 @@ int main(int argc, char** argv) {
                 if (inside(kMedBtn, x, y)) { medView = true; focus = 0; chromeDirty = true; continue; }
                 if (inside(kTitBtn, x, y)) { titView = true; focus = 0; chromeDirty = true; titleDirty = true; continue; }
                 if (inside(kMacBtn, x, y)) { macView = true; focus = 0; chromeDirty = true; continue; }
-                if (cfg.pro && inside(RECT{1432, 12, 1564, 48}, x, y)) { outView = true; focus = 0; chromeDirty = true; scanHistory(); continue; }
+                if (inside(kRepBtn, x, y)) { repView = true; focus = 0; chromeDirty = true; continue; }
+                if (cfg.pro && inside(RECT{1554, 12, 1686, 48}, x, y)) { outView = true; focus = 0; chromeDirty = true; scanHistory(); continue; }
                 if (inside(kModeSimple, x, y)) { cfg.pro = false; cfg.save(); continue; }
                 if (inside(kModePro, x, y)) { cfg.pro = true; cfg.save(); continue; }
                 if (inside(kProject, x, y)) { focus = 3; continue; }
@@ -3285,7 +3556,7 @@ int main(int argc, char** argv) {
                         break;
                     }
                 } else if (y >= 74 && y < 114 && x >= kPRight.left) {
-                    for (int t = 0; t < 4; ++t) if (inside(tabRect(t), x, y)) tab = t;
+                    for (int t = 0; t < 4; ++t) if (inside(tabRect(t), x, y)) { if (t == 3) { repView = true; chromeDirty = true; } else tab = t; }
                 } else if (inside(kPTransBar, x, y)) {
                     for (int t = 0; t < kTransCount; ++t)
                         if (inside(transTypeRect(t), x, y)) {
@@ -3395,6 +3666,14 @@ int main(int argc, char** argv) {
         logoA = std::clamp(logoA + (logoOn && hasLogo ? 0.2f : -0.2f), 0.f, 1.f);
         titleA = std::clamp(titleA + (cfg.tAnim == 2 ? (titleOn ? 1.f : -1.f) : (titleOn ? 0.12f : -0.2f)), 0.f, 1.f);
         ftbA = std::clamp(ftbA + (ftb ? 1.f : -1.f) / float(std::max(1, cfg.autoMs * kFps / 1000)), 0.f, 1.f);
+        {   // replay à l'antenne : habillage, puis retour automatique au direct à la fin de l'extrait
+            const int ri = replayIndex(cams);
+            const bool repOn = ri >= 0 && repBadge && (tr.active() ? tr.to == ri : pgm == ri);
+            repA = std::clamp(repA + (repOn ? 0.15f : -0.15f), 0.f, 1.f);
+            if (ri >= 0 && pgm == ri && !tr.active() && repAuto && player && player->ended() &&
+                std::chrono::steady_clock::now() - repAirAt > std::chrono::seconds(1))
+                backToLive(cams);
+        }
 
         mark(3);
         gStage = 4;
@@ -3446,6 +3725,7 @@ int main(int argc, char** argv) {
             const int wx = std::max(1, int(float(W) * e));
             quad.draw(titleTex.Get(), comp.program(), RECT{0, 0, wx, H}, titleA, 0, 0, e, 1);
         }
+        if (repA > 0) quad.draw(repTex.Get(), comp.program(), RECT{0, 0, W, H}, repA);
         if (ftbA > 0) quad.draw(blackTex.Get(), comp.program(), RECT{0, 0, W, H}, ftbA);
         if (rec.encoding()) {
             ID3D11Texture2D* target = nv12Ring[size_t(ringPos)].Get();
@@ -3570,6 +3850,175 @@ int main(int argc, char** argv) {
 
         mark(5);
         gStage = 6;
+        if (repView) {   // ================================================ INSTANT REPLAY (maquette 11)
+            const int ri = replayIndex(cams);
+            const bool loaded = player && player->loaded() && ri >= 0;
+            const bool onAir = ri >= 0 && pgm == ri;
+            const double now = Source::replayClock();
+            double t0, t1;
+            repRange(t0, t1);
+            const float bw = float(kRBar.right - kRBar.left);
+            auto tToX = [&](double t) { return float(kRBar.left) + float(std::clamp((t - t0) / (t1 - t0), 0.0, 1.0)) * bw; };
+            std::vector<int> lanes;
+            for (int i = 0; i < n; ++i) if (!cams[size_t(i)].media && cams[size_t(i)].main) lanes.push_back(i);
+            const int rc = indexById(cams, repCam);
+            const std::wstring camName = selClip >= 0 && selClip < int(clips.size()) ? clips[size_t(selClip)].camName : rc >= 0 ? cams[size_t(rc)].name : L"—";
+            ui.begin();
+            ui.clear(Color{0.035f, 0.04f, 0.05f, 1.f});
+            ui.fill(rf(0, 0, W, 76), Color{0.055f, 0.06f, 0.07f});
+            ui.fill(rf(0, 75, W, 76), line);
+            button(kSBack, L"← Régie", btn, colors::text);
+            ui.text(L"Instant Replay", rf(168, 0, 460, 76), Font::Normal, colors::text);
+            if (std::chrono::steady_clock::now() < statusUntil) ui.text(status, rf(470, 0, 1100, 76), Font::Small, amber, Align::Center);
+            else {
+                size_t bytes = 0;
+                for (int i : lanes) bytes += cams[size_t(i)].main->replayBytes();
+                ui.text(wfmt(L"Mémoire tampon : 30 s par caméra · flux compressés en RAM (%.0f Mo pour ", double(bytes) / 1048576.0) + std::to_wstring(lanes.size()) +
+                            (lanes.size() > 1 ? L" caméras)" : L" caméra)"),
+                        rf(900, 0, 1900, 76), Font::Small, colors::dim, Align::Right);
+            }
+
+            // ---- lecteur
+            card(kRMain);
+            std::wstring head = L"REPLAY · " + camName;
+            if (loaded) {
+                if (selClip >= 0 && selClip < int(clips.size())) head += L" · " + clips[size_t(selClip)].name;
+                else head += wfmt(L" · %.1f s", repIn - now);
+                head += wfmt(L" → %.1f s", repOut - repIn) ;
+            }
+            label(head, 30, 92, 820);
+            if (onAir) pill(860, 92, 200, 28, L"À L'ANTENNE", redDeep, colors::text, red);
+            else if (loaded) pill(860, 92, 200, 28, player->paused ? L"EN PAUSE" : L"PRÉVISUALISATION", greenDeep, colors::text, green);
+            pill(1068, 92, 64, 28, wfmt(L"%.0f %%", repSpeed * 100), btn, colors::text, line);
+            ui.fill(rf(kRVideo), Color{0.02f, 0.02f, 0.025f}, 4);
+            ui.frame(rf(float(kRVideo.left) - 2, float(kRVideo.top) - 2, float(kRVideo.right) + 2, float(kRVideo.bottom) + 2), onAir ? red : loaded ? green : line, 2, 5);
+            if (!loaded)
+                ui.textBlock(lanes.empty() ? L"Aucune caméra connectée.\nLe tampon enregistre en continu les 30 dernières secondes de chaque caméra."
+                                           : L"Choisissez -5 s, -10 s, -15 s ou -30 s, ou cliquez sur la frise d'une caméra.\nLe tampon garde en continu les 30 dernières secondes de chaque caméra.",
+                             rf(float(kRVideo.left) + 160, float(kRVideo.top) + 250, float(kRVideo.right) - 160, float(kRVideo.bottom) - 200), Font::Body, colors::dim);
+            // frise : -30 s … DIRECT, extrait en vert, tête de lecture blanche
+            ui.text(selClip >= 0 ? L"début" : L"-30 s", rf(30, float(kRBar.top) - 6, 96, float(kRBar.bottom) + 6), Font::Mono, colors::dim);
+            ui.text(selClip >= 0 ? L"fin" : L"DIRECT", rf(1064, float(kRBar.top) - 6, 1132, float(kRBar.bottom) + 6), Font::Mono, selClip >= 0 ? colors::dim : red, Align::Right);
+            ui.fill(rf(float(kRBar.left), float(kRBar.top) + 6, float(kRBar.right), float(kRBar.bottom) - 6), Color{0.1f, 0.11f, 0.13f}, 5);
+            if (loaded) {
+                const float xi = tToX(repIn), xo = tToX(repOut);
+                ui.fill(rf(xi, float(kRBar.top) + 6, xo, float(kRBar.bottom) - 6), Color{0.12f, 0.4f, 0.22f}, 3);
+                ui.fill(rf(xi - 3, float(kRBar.top) - 2, xi + 3, float(kRBar.bottom) + 2), green, 2);
+                ui.fill(rf(xo - 3, float(kRBar.top) - 2, xo + 3, float(kRBar.bottom) + 2), green, 2);
+                const float xp = tToX(player->position());
+                ui.fill(rf(xp - 1.5f, float(kRBar.top) - 6, xp + 1.5f, float(kRBar.bottom) + 6), colors::text);
+            }
+            button(kRIn, L"Entrée  [I]", btn, loaded ? colors::text : colors::dim);
+            button(kROut, L"Sortie  [O]", btn, loaded ? colors::text : colors::dim);
+            ui.fill(rf(418, 796, 420, 826), line);
+            label(L"VITESSE", 430, 798, 80);
+            for (int k = 0; k < 4; ++k) {
+                const bool on = std::fabs(repSpeed - kRepSpeeds[k]) < 0.01f;
+                button(repSpeedBtn(k), wfmt(L"%.0f %%", kRepSpeeds[k] * 100), on ? blueDeep : btn, colors::text, Font::Button, on ? blue : line);
+            }
+            ui.text(L"Ralenti fluide en 50/60 i/s", rf(888, 792, 1132, 830), Font::Small, colors::dim);
+
+            // ---- tampons des caméras
+            card(kRBuf);
+            label(L"TAMPONS DES CAMÉRAS — 30 DERNIÈRES SECONDES", 30, 856, 700);
+            const float lh = std::min(40.f, 150.f / float(std::max<size_t>(1, lanes.size())));
+            for (size_t l = 0; l < lanes.size(); ++l) {
+                const Camera& c = cams[size_t(lanes[l])];
+                const float ly = 884.f + float(l) * lh;
+                const bool sel = c.id == repCam && selClip < 0, air = lanes[l] == pgm || (onAir && c.id == repReturnId);
+                ui.text(c.name, rf(30, ly, kRLaneX0 - 10, ly + lh - 4), Font::Label, sel ? green : air ? red : colors::text);
+                const D2D1_RECT_F lr = rf(kRLaneX0, ly + 3, kRLaneX1, ly + lh - 5);
+                ui.fill(lr, sel ? Color{0.05f, 0.12f, 0.08f} : Color{0.07f, 0.075f, 0.09f}, 5);
+                const double old = c.main->replayOldest();
+                if (old > 0 && old > now - Source::kReplaySeconds) {   // tampon pas encore plein
+                    const float xe = kRLaneX0 + float((old - (now - Source::kReplaySeconds)) / Source::kReplaySeconds) * (kRLaneX1 - kRLaneX0);
+                    ui.fill(rf(kRLaneX0, ly + 3, xe, ly + lh - 5), Color{0.03f, 0.03f, 0.035f}, 5);
+                }
+                for (int s = 1; s < 30; ++s) {
+                    const float gx = kRLaneX0 + float(s) * (kRLaneX1 - kRLaneX0) / 30.f;
+                    ui.fill(rf(gx, ly + 3, gx + 1, ly + lh - 5), Color{0.12f, 0.13f, 0.15f});
+                }
+                if (sel && loaded) {
+                    auto lx = [&](double t) { return kRLaneX0 + float(std::clamp((t - (now - Source::kReplaySeconds)) / Source::kReplaySeconds, 0.0, 1.0)) * (kRLaneX1 - kRLaneX0); };
+                    ui.fill(rf(lx(repIn), ly + 3, lx(repOut), ly + lh - 5), Color{0.1f, 0.35f, 0.2f, 0.8f}, 3);
+                }
+                ui.frame(lr, sel ? green : air ? Color{0.5f, 0.15f, 0.17f} : line, 1.f, 5);
+                auto& mk = repMarks[c.id];
+                mk.erase(std::remove_if(mk.begin(), mk.end(), [&](double m) { return m < now - Source::kReplaySeconds; }), mk.end());
+                for (double m : mk) {
+                    const float mx = kRLaneX0 + float((m - (now - Source::kReplaySeconds)) / Source::kReplaySeconds) * (kRLaneX1 - kRLaneX0);
+                    ui.fill(rf(mx - 3, ly + 7, mx + 3, ly + lh - 9), amber, 2);
+                }
+            }
+            ui.text(L"Repères orange : touche M (aussi depuis la régie). Clic sur un repère : extrait de 6 s autour. Espace : pause.",
+                    rf(30, 1036, 1140, 1064), Font::Small, colors::dim);
+
+            // ---- replay instantané
+            card(kRQuick);
+            label(L"REPLAY INSTANTANÉ", 1180, 92);
+            for (int k = 0; k < 4; ++k) {
+                const bool on = repBack == kRepBacks[k] && selClip < 0 && loaded;
+                button(repBackBtn(k), L"-" + std::to_wstring(kRepBacks[k]) + L" s", on ? blueDeep : Color{0.07f, 0.08f, 0.1f}, colors::text, Font::Large, on ? blue : line);
+            }
+            button(kRAir, onAir ? L"REPLAY À L'ANTENNE" : L"DIFFUSER LE REPLAY  [Entrée]", onAir ? redDeep : red, colors::text, Font::Large, red);
+            button(kRLive, L"RETOUR AU DIRECT", Color{0.07f, 0.08f, 0.1f}, onAir ? colors::text : colors::dim, Font::Large, onAir ? colors::text : line);
+            auto check = [&](const RECT& r, const wchar_t* t, bool on) {
+                const RECT b{r.left, r.top + 6, r.left + 24, r.top + 30};
+                ui.fill(rf(b), on ? blue : ui_colors::field, 5);
+                ui.frame(rf(b), on ? blue : line, 1.5f, 5);
+                if (on) ui.text(L"✓", rf(b), Font::Small, colors::text, Align::Center);
+                ui.text(t, rf(float(r.left) + 36, float(r.top), float(r.right), float(r.bottom)), Font::Body, colors::text);
+            };
+            check(kRBadge, L"Habillage « REPLAY » + transition à l'entrée et à la sortie", repBadge);
+            check(kRAuto, L"Retour automatique au direct à la fin de l'extrait", repAuto);
+
+            // ---- clips enregistrés
+            card(kRClips);
+            label(L"CLIPS ENREGISTRÉS", 1180, 598);
+            button(kRSave, L"Sauver le clip", btn, loaded ? colors::text : colors::dim);
+            for (int i = 0; i < int(clips.size()) && i < kClipMax; ++i) {
+                const RECT r = clipRow(i);
+                const ReplayClip& c = clips[size_t(i)];
+                const bool sel = i == selClip;
+                ui.fill(rf(r), sel ? blueDeep : Color{0.07f, 0.075f, 0.09f}, 8);
+                if (sel) ui.frame(rf(r), blue, 2.f, 8);
+                ui.text(c.name + L" · " + c.camName, rf(float(r.left) + 14, float(r.top), float(r.right) - 90, float(r.bottom)), Font::Body, colors::text);
+                ui.text(mmss(c.out - c.in), rf(float(r.right) - 90, float(r.top), float(r.right) - 14, float(r.bottom)), Font::Mono, colors::dim, Align::Right);
+            }
+            if (clips.empty())
+                ui.text(L"Aucun clip pour l'instant.", rf(1180, 646, 1890, 694), Font::Body, colors::dim);
+            ui.textBlock(L"Les clips sont copiés sans réencodage dans Documents\\Zu\\Replays et apparaissent dans la bibliothèque Médias. Double-clic : à l'antenne.",
+                         rf(1180, 990, 1890, 1060), Font::Small, colors::dim);
+            ui.end();
+            ++chromeCount;
+            gpu.ctx->CopyResource(uiTex.Get(), chromeTex.Get());
+            if (loaded && pgmFrames[size_t(ri)]) comp.blit(*pgmFrames[size_t(ri)], uiTex.Get(), kRVideo);
+            over.begin();
+            if (loaded) {
+                const D2D1_RECT_F b = rf(float(kRVideo.left), float(kRVideo.top), float(kRVideo.left) + 70, float(kRVideo.top) + 34);
+                over.fill(b, onAir ? red : green, 4);
+                over.text(onAir ? L"PGM" : L"PVW", b, Font::Button, colors::text, Align::Center);
+                if (repBadge) {
+                    const float w = over.measure(L"REPLAY", Font::Large) + 36;
+                    const D2D1_RECT_F rb = rf(float(kRVideo.right) - 24 - w, float(kRVideo.bottom) - 70, float(kRVideo.right) - 24, float(kRVideo.bottom) - 22);
+                    over.fill(rb, Color{0.03f, 0.035f, 0.045f, 0.88f}, 6);
+                    over.text(L"REPLAY", rb, Font::Large, colors::text, Align::Center);
+                }
+            }
+            over.end();
+            {
+                ComPtr<ID3D11Texture2D> back;
+                swap->GetBuffer(0, IID_PPV_ARGS(&back));
+                gpu.ctx->CopyResource(back.Get(), uiTex.Get());
+                swap->Present(1, 0);
+            }
+            if (n) { pgmId = cams[size_t(std::clamp(pgm, 0, n - 1))].id; pvwId = cams[size_t(std::clamp(pvw, 0, n - 1))].id; }
+            mark(7);
+            gStage = 8;
+            perSecond();
+            continue;
+        }
+
         if (macView) {   // ================================================ MACROS & RACCOURCIS (maquette 12)
             if (cfg.macros.empty()) cfg.defaultMacros();
             selMac = std::clamp(selMac, 0, int(cfg.macros.size()) - 1);
@@ -4671,20 +5120,25 @@ int main(int argc, char** argv) {
         button(kMedBtn, L"Médias", btn, colors::dim, Font::Label);
         button(kTitBtn, titleOn ? L"Titres ●" : L"Titres", titleOn ? redDeep : btn, titleOn ? colors::text : colors::dim, Font::Label, titleOn ? red : line);
         button(kMacBtn, macRun >= 0 ? L"Macro ▶" : L"Macros", macRun >= 0 ? Color{0.06f, 0.16f, 0.1f} : btn, macRun >= 0 ? colors::text : colors::dim, Font::Label, macRun >= 0 ? green : line);
+        {
+            const int ri = replayIndex(cams);
+            const bool ra = ri >= 0 && pgm == ri;
+            button(kRepBtn, ra ? L"Replay ●" : L"Replay", ra ? redDeep : btn, ra ? colors::text : colors::dim, Font::Label, ra ? red : line);
+        }
         if (std::chrono::steady_clock::now() < statusUntil)
-            ui.text(status, rf(1080, 0, pro ? 1420 : 1280, 60), Font::Small, amber, Align::Center);
+            ui.text(status, rf(1204, 0, pro ? 1420 : 1470, 60), Font::Small, amber, Align::Center);
         if (pro) {
             SYSTEMTIME st;
             GetLocalTime(&st);
             wchar_t clk[16];
             swprintf(clk, 16, L"%02u:%02u:%02u", st.wHour, st.wMinute, st.wSecond);
-            ui.text(clk, rf(1030, 0, 1200, 60), Font::MonoBig, colors::text, Align::Center);
-            if (rec.active()) pill(1212, 12, 210, 36, L"● REC " + hms(secsRec), redDeep, red, red);
-            else pill(1212, 12, 210, 36, L"○ REC", btn, colors::dim, line);
-            if (liveCount()) pill(1432, 12, 132, 36, L"● DIRECT " + std::to_wstring(liveCount()), redDeep, red, red);
-            else pill(1432, 12, 132, 36, L"HORS DIRECT", btn, colors::dim, line);
-            ui.text(wfmt(L"CPU %.0f %%", cpu) + L" · " + std::to_wstring(lateFrames) + L" img perdue" + (lateFrames > 1 ? L"s" : L""),
-                    rf(1574, 0, 1906, 60), Font::Mono, colors::dim, Align::Right);
+            ui.text(clk, rf(1200, 0, 1372, 60), Font::MonoBig, colors::text, Align::Center);
+            if (rec.active()) pill(1374, 12, 172, 36, L"● REC " + hms(secsRec), redDeep, red, red);
+            else pill(1374, 12, 172, 36, L"○ REC", btn, colors::dim, line);
+            if (liveCount()) pill(1554, 12, 132, 36, L"● DIRECT " + std::to_wstring(liveCount()), redDeep, red, red);
+            else pill(1554, 12, 132, 36, L"HORS DIRECT", btn, colors::dim, line);
+            ui.text(wfmt(L"CPU %.0f %%", cpu) + L" · " + std::to_wstring(lateFrames) + L" perdue" + (lateFrames > 1 ? L"s" : L""),
+                    rf(1692, 0, 1906, 60), Font::Mono, colors::dim, Align::Right);
         } else {
             if (rec.active()) pill(1480, 12, 220, 38, L"● REC " + hms(secsRec), redDeep, red, red);
             if (liveCount()) pill(1712, 12, 190, 38, L"● EN DIRECT", redDeep, red, red);

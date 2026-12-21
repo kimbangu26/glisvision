@@ -5,6 +5,7 @@
 #include <atomic>
 #include <cstdint>
 #include <cstdio>
+#include <deque>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -66,6 +67,21 @@ public:
     }
     SourceStats snapshot();          // remet les compteurs de débit à zéro (appel ~1 fois/s)
 
+    // Tampon de replay (maquette 11) : les 30 dernières secondes du flux compressé, en mémoire.
+    struct ReplayAu {
+        std::shared_ptr<const std::vector<uint8_t>> data;
+        int64_t pts = 0;
+        double t = 0;      // heure d'arrivée (secondes, horloge monotone : replayClock())
+        bool key = false;
+    };
+    static double replayClock();
+    static constexpr double kReplaySeconds = 30;
+    // Images entre t0 et t1, en commençant à l'image clé (avec SPS) qui précède t0.
+    std::vector<ReplayAu> replayCopy(double t0, double t1);
+    double replayOldest();   // heure de la plus ancienne image gardée (0 : rien)
+    size_t replayBytes();     // mémoire occupée par le tampon
+    bool keepReplay = true;  // faux pour les proxys et le lecteur de replay
+
     // Audio AAC (ADTS) reçu depuis le dernier appel ; on n'en garde qu'environ 2 s.
     struct AudioPacket {
         std::vector<uint8_t> adts;
@@ -109,6 +125,8 @@ private:
     FramePtr latest_;
     std::mutex audioMu_;
     std::vector<AudioPacket> audio_;
+    std::mutex replayMu_;
+    std::deque<ReplayAu> replay_;
     std::atomic<uint64_t> frames_{0}, bytes_{0}, errors_{0};
     std::atomic<double> decodeMsAcc_{0};
     uint64_t lastFrames_ = 0, lastBytes_ = 0;
