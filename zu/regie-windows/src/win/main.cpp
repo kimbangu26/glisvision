@@ -12,12 +12,16 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
 #include <map>
 #include <memory>
 #include <mutex>
+#include <random>
+#include <set>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -30,6 +34,7 @@
 #include "gpu.h"
 #include "media.h"
 #include "mf_encoder.h"
+#include "qr.h"
 #include "sources.h"
 #include "ui.h"
 
@@ -209,6 +214,8 @@ struct Settings {
 
 struct Camera {
     std::string id;           // "cam1@192.168.0.190" ou "média:<chemin>"
+    std::string key;          // clé de l'appareil (appairage) ; "ip:<adresse>" pour une ancienne Zu Camera
+    std::wstring model;       // « Galaxy A05 »
     std::wstring name;        // "CAM1", "INTRO.MP4"
     bool media = false;
     Source* main = nullptr;
@@ -237,6 +244,107 @@ std::wstring upper(std::wstring s) {
     return s;
 }
 
+// ---------------------------------------------------------------- appairage des caméras (maquette 07)
+
+// "#!::r=zu/cam1/main,m=publish,u=C4190E7B,n=Galaxy A05" -> sidField(…, "u") == "C4190E7B"
+std::string sidField(const std::string& sid, const char* key) {
+    std::string body = sid.rfind("#!::", 0) == 0 ? sid.substr(4) : sid;
+    const std::string k = std::string(key) + "=";
+    size_t p = 0;
+    while (p <= body.size()) {
+        const size_t e = std::min(body.find(',', p), body.size());
+        if (body.compare(p, k.size(), k) == 0) return body.substr(p + k.size(), e - p - k.size());
+        p = e + 1;
+    }
+    return {};
+}
+// "ZU STAT bat=80 rssi=-54" -> statField(…, "bat") == "80"
+std::string statField(const std::string& st, const char* key) {
+    const std::string k = std::string(" ") + key + "=";
+    const auto p = st.find(k);
+    if (p == std::string::npos) return {};
+    const auto b = p + k.size();
+    return st.substr(b, st.find(' ', b) == std::string::npos ? std::string::npos : st.find(' ', b) - b);
+}
+// "C4190E7B" -> « C4:19:0E:7B »
+std::wstring prettyKey(const std::string& k) {
+    if (k.rfind("ip:", 0) == 0) return L"aucune (ancienne Zu Camera)";
+    std::wstring s;
+    for (size_t i = 0; i < k.size(); ++i) { if (i && i % 2 == 0) s += L':'; s += wchar_t(k[i]); }
+    return s;
+}
+
+// Appareil accepté par cette régie : il se reconnecte ensuite sans demande.
+struct Device {
+    std::string key;
+    std::wstring model, label;          // label : nom dans la production (« BALCON »)
+    int height = 0, fps = 0, kbps = 0;  // 0 : réglage choisi sur le téléphone
+    int freezeMs = 500;                 // si perte à l'antenne : image gelée pendant…
+    std::wstring fallback;              // …puis bascule vers cette caméra ("" : rester figé)
+};
+
+struct Pairing {
+    std::mutex mu;
+    std::string file;
+    std::vector<Device> known;
+    std::set<std::string> refused;      // refusés pendant cette session
+    struct Pending {
+        std::string key, ip, caps;
+        std::wstring model, cam;
+        std::vector<std::unique_ptr<Source>> srcs;
+        std::chrono::steady_clock::time_point since;
+    };
+    std::vector<Pending> pending;
+    std::vector<std::unique_ptr<Source>> parked;   // sources refusées : arrêtées, libérées à la fermeture
+    // Refus en cours : la connexion reste ouverte quelques secondes pour que le téléphone lise « ZU REFUSE ».
+    std::vector<std::pair<std::unique_ptr<Source>, std::chrono::steady_clock::time_point>> refusing;
+    std::string code, prev;
+    std::chrono::steady_clock::time_point codeAt;
+    std::wstring notice;                // message pour la barre d'état (fil SRT -> fil d'affichage)
+
+    Device* find(const std::string& key) {
+        for (auto& d : known) if (d.key == key) return &d;
+        return nullptr;
+    }
+    void newCode() {
+        static std::mt19937 rng{std::random_device{}()};
+        prev = code;
+        code = fmtA("%06u", unsigned(rng() % 1000000));
+        codeAt = std::chrono::steady_clock::now();
+    }
+    static std::string fmtA(const char* f, unsigned v) { char b[16]; std::snprintf(b, sizeof b, f, v); return b; }
+    void load() {
+        std::ifstream in(widen(file).c_str());
+        std::string line;
+        while (std::getline(in, line)) {
+            if (!line.empty() && line.back() == '\r') line.pop_back();
+            if (line.rfind("appareil=", 0) != 0) continue;
+            std::vector<std::string> p;
+            std::stringstream ss(line.substr(9));
+            for (std::string x; std::getline(ss, x, '|');) p.push_back(x);
+            if (p.empty() || p[0].empty()) continue;
+            p.resize(8);
+            Device d;
+            d.key = p[0];
+            d.model = widen(p[1]);
+            d.label = widen(p[2]);
+            d.height = std::atoi(p[3].c_str());
+            d.fps = std::atoi(p[4].c_str());
+            d.kbps = std::atoi(p[5].c_str());
+            d.freezeMs = p[6].empty() ? 500 : std::atoi(p[6].c_str());
+            d.fallback = widen(p[7]);
+            known.push_back(d);
+        }
+    }
+    void save() {
+        std::ofstream f(widen(file).c_str(), std::ios::trunc);
+        f << "# Zu Régie : caméras acceptées (clé|modèle|nom|hauteur|i/s|kb/s|gel ms|bascule)\n";
+        for (auto& d : known)
+            f << "appareil=" << d.key << '|' << narrow(d.model) << '|' << narrow(d.label) << '|' << d.height << '|' << d.fps << '|' << d.kbps
+              << '|' << d.freezeMs << '|' << narrow(d.fallback) << '\n';
+    }
+};
+
 struct Registry {
     std::mutex mu;
     std::vector<std::unique_ptr<Source>> owned;   // jamais libérées avant l'arrêt : une image peut encore être affichée
@@ -252,6 +360,9 @@ struct Registry {
             Camera c;
             c.id = id;
             c.name = upper(widen(cam));
+            c.key = sidField(s->streamId, "u");
+            if (c.key.empty()) c.key = "ip:" + id.substr(id.find('@') + 1);
+            c.model = widen(sidField(s->streamId, "n"));
             // les caméras passent avant les médias
             auto pos = std::find_if(cams.begin(), cams.end(), [](const Camera& x) { return x.media; });
             it = cams.insert(pos, c);
@@ -502,7 +613,7 @@ HWND createWindow() {
     RegisterClassW(&wc);
     RECT r{0, 0, W * 2 / 3, H * 2 / 3};
     AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
-    return CreateWindowExW(WS_EX_ACCEPTFILES, L"ZuRegie", L"Zu Régie v0.3.1", WS_OVERLAPPEDWINDOW | WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT,
+    return CreateWindowExW(WS_EX_ACCEPTFILES, L"ZuRegie", L"Zu Régie v0.3.2", WS_OVERLAPPEDWINDOW | WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT,
                            r.right - r.left, r.bottom - r.top, nullptr, nullptr, wc.hInstance, nullptr);
 }
 
@@ -511,6 +622,16 @@ D2D1_RECT_F rf(const RECT& r) { return D2D1::RectF(float(r.left), float(r.top), 
 D2D1_RECT_F rf(float l, float t, float r, float b) { return D2D1::RectF(l, t, r, b); }
 RECT grow(const RECT& r, int d) { return RECT{r.left - d, r.top - d, r.right + d, r.bottom + d}; }
 
+std::wstring wfmt(const wchar_t* f, ...) {   // printf large, plusieurs arguments
+    wchar_t b[256];
+    va_list ap;
+    va_start(ap, f);
+    vswprintf(b, 256, f, ap);
+    va_end(ap);
+    std::wstring s = b;
+    std::replace(s.begin(), s.end(), L'.', L',');   // décimales à la française
+    return s;
+}
 std::wstring fmt(const wchar_t* f, double a) {
     wchar_t b[64];
     swprintf(b, 64, f, a);
@@ -865,6 +986,34 @@ RECT recentRect(int i, int top) {
 }
 RECT roleRect(int i) { return RECT{1470, 140 + i * 98, 1864, 226 + i * 98}; }
 
+// --- écran Sources & appairage (maquette 07)
+const RECT kSrcBtn{532, 12, 676, 48};   // bouton « Sources » dans la barre de la régie
+const RECT kSBack{20, 14, 146, 62};
+const RECT kSLeft{12, 84, 328, 1068};
+RECT addRow(int i) { return RECT{24, 132 + i * 56, 316, 178 + i * 56}; }
+const RECT kSQr{340, 84, 912, 420};
+const RECT kSReq{924, 84, 1500, 420};
+const RECT kSReqName{944, 300, 1480, 342}, kSRefuse{944, 356, 1130, 402}, kSAccept{1142, 356, 1480, 402};
+const RECT kSTable{340, 432, 1500, 1068};
+RECT camRow(int i) { return RECT{352, 492 + i * 66, 1488, 556 + i * 66}; }
+RECT camBtn(int i) { const RECT r = camRow(i); return RECT{1356, r.top + 11, 1476, r.bottom - 11}; }
+const RECT kSRight{1512, 84, 1908, 1068};
+const RECT kSPrev{1530, 130, 1890, 333};
+const RECT kSrcName{1530, 372, 1890, 414};
+const RECT kSRes{1530, 452, 1704, 494}, kSFps{1716, 452, 1890, 494};
+const RECT kSCodec{1530, 532, 1704, 574}, kSBr{1716, 532, 1890, 574};
+const RECT kSFreeze{1530, 690, 1890, 732}, kSFall{1530, 772, 1890, 814};
+const RECT kSRevoke{1530, 1004, 1890, 1048};
+const wchar_t* const kAddKinds[15] = {L"Caméras Zu (Android)", L"Webcam USB", L"Carte d'acquisition HDMI", L"Caméra IP · RTSP",
+                                      L"Flux RTMP entrant", L"Flux SRT", L"Capture d'écran", L"Capture de fenêtre", L"Présentation",
+                                      L"Image", L"Vidéo", L"Fichier audio · Micro", L"Couleur unie · Texte", L"Page Web", L"NDI"};
+bool addKindReady(int i) { return i == 0 || i == 5 || i == 9 || i == 10; }
+const int kHeights[3] = {0, 1080, 720};
+const int kRates[6] = {4000, 6000, 8000, 10000, 12000, 16000};
+const int kFreezes[4] = {250, 500, 1000, 2000};
+
+struct PendView { std::string key, ip, caps, stat; std::wstring model, cam; int count = 0; };
+
 double cpuPercent() {   // charge du processeur depuis l'appel précédent
     static ULONGLONG pi = 0, pk = 0, pu = 0;
     FILETIME i, k, u;
@@ -918,7 +1067,7 @@ int main(int argc, char** argv) {
 
     GpuContext gpu;
     if (!gpu.init(opt.adapter)) return fatal(L"Aucun GPU Direct3D 11 avec décodage vidéo.");
-    std::printf("Zu Régie v0.3.1 — GPU : %s\n", gpu.adapterName.c_str());
+    std::printf("Zu Régie v0.3.2 — GPU : %s\n", gpu.adapterName.c_str());
     Compositor comp;
     if (!comp.init(gpu, W, H)) return fatal(L"Initialisation du compositeur impossible.");
     auto uiTex = comp.createBgra(), mixA = comp.createBgra(), mixB = comp.createBgra(), titleTex = comp.createBgra(),
@@ -946,10 +1095,62 @@ int main(int argc, char** argv) {
     Registry reg;
     for (auto& f : opt.files) addMediaFile(gpu, reg, widen(f));
     srt_startup();
+    // Appairage : appareil connu -> régie ; bon code -> accepté d'office ; sinon demande de connexion (écran Sources).
+    Pairing pairing;
+    pairing.file = appData + "\\appareils.txt";
+    pairing.load();
+    pairing.newCode();
+    auto admit = [&](std::unique_ptr<Source> s) {   // appelé depuis les fils SRT
+        std::string id, role, cam;
+        splitLabel(s->label(), id, role, cam);
+        const std::string ip = id.substr(id.find('@') + 1);
+        std::string key = sidField(s->streamId, "u");
+        if (key.empty()) key = "ip:" + ip;
+        {
+            std::lock_guard<std::mutex> lk(pairing.mu);
+            if (pairing.refused.count(key)) {
+                s->sendControl("ZU REFUSE");
+                pairing.refusing.emplace_back(std::move(s), std::chrono::steady_clock::now());
+                return;
+            }
+            if (!pairing.find(key)) {
+                const std::string k = sidField(s->streamId, "k");
+                if (!k.empty() && (k == pairing.code || k == pairing.prev)) {
+                    Device d;
+                    d.key = key;
+                    d.model = widen(sidField(s->streamId, "n"));
+                    pairing.known.push_back(d);
+                    pairing.save();
+                    pairing.newCode();   // code à usage unique
+                    pairing.notice = L"Caméra appairée par code : " + (d.model.empty() ? upper(widen(cam)) : d.model);
+                    std::printf("[appairage] %s accepté par code\n", key.c_str());
+                } else {
+                    auto it = std::find_if(pairing.pending.begin(), pairing.pending.end(), [&](const Pairing::Pending& p) { return p.key == key; });
+                    if (it == pairing.pending.end()) {
+                        Pairing::Pending p;
+                        p.key = key;
+                        p.ip = ip;
+                        p.caps = sidField(s->streamId, "c");
+                        p.model = widen(sidField(s->streamId, "n"));
+                        p.cam = upper(widen(cam));
+                        p.since = std::chrono::steady_clock::now();
+                        pairing.pending.push_back(std::move(p));
+                        it = pairing.pending.end() - 1;
+                        pairing.notice = L"Demande de connexion : " + (it->model.empty() ? it->cam : it->model) + L" — écran Sources";
+                        std::printf("[appairage] demande de %s (%s)\n", key.c_str(), ip.c_str());
+                    }
+                    s->sendControl("ZU WAIT");
+                    it->srcs.push_back(std::move(s));
+                    return;
+                }
+            }
+        }
+        reg.add(std::move(s));
+    };
     std::vector<std::unique_ptr<SrtListener>> listeners;
     for (int port : opt.srtPorts) {
         auto l = std::make_unique<SrtListener>();
-        if (!l->start(gpu, port, opt.latencyMs, [&](std::unique_ptr<Source> s) { reg.add(std::move(s)); }))
+        if (!l->start(gpu, port, opt.latencyMs, [&](std::unique_ptr<Source> s) { admit(std::move(s)); }))
             return fatal(L"Port SRT déjà utilisé : une autre régie est peut-être ouverte.");
         listeners.push_back(std::move(l));
     }
@@ -1151,6 +1352,13 @@ int main(int argc, char** argv) {
 
     // ------------------------------------------------ projets et accueil
     bool home = true, showAll = false;
+    bool srcView = false;                 // écran Sources affiché (le PROGRAM et l'enregistrement continuent)
+    std::string srcSel, pendShownKey, selLoadedFor;
+    std::wstring pendLabel, selLabel, qrFor;
+    QrCode qr;
+    const void* lostFrame = nullptr;     // caméra à l'antenne : dernière image vue et depuis quand
+    int lostPgm = -1;
+    auto lostAt = std::chrono::steady_clock::now();
     std::vector<ProjectInfo> projects = listProjects(projDir);
     std::map<std::string, Picture> thumbs;   // vignettes chargées, par chemin de projet
     auto loadThumbs = [&] {
@@ -1227,6 +1435,15 @@ int main(int argc, char** argv) {
     };
 
     int sessionTick = 0;
+    int pushTick = 0;
+    // Nom dans la production et réglages vidéo envoyés au téléphone (il ne redémarre que si quelque chose change).
+    auto pushDevice = [&](const Camera& c, const Device& d) {
+        if (!c.main) return;
+        c.main->sendControl("ZU NAME " + narrow(d.label));
+        if (d.height > 0)
+            c.main->sendControl("ZU CONF h=" + std::to_string(d.height) + " fps=" + std::to_string(d.fps > 0 ? d.fps : 30) +
+                                " br=" + std::to_string(d.kbps > 0 ? d.kbps : 8000));
+    };
     // --- chaque seconde : statistiques, tally répété (une caméra qui se reconnecte retrouve son état)
     auto perSecond = [&] {
         const auto now = std::chrono::steady_clock::now();
@@ -1241,8 +1458,34 @@ int main(int argc, char** argv) {
             }
             const double t = std::chrono::duration<double>(now - t0).count();
             sendTally();
+            {   // appairage : code renouvelé toutes les 5 min, demandes en attente, messages pour la barre d'état
+                std::lock_guard<std::mutex> lk(pairing.mu);
+                if (now - pairing.codeAt > std::chrono::minutes(5)) { pairing.newCode(); chromeDirty = true; }
+                for (auto it = pairing.pending.begin(); it != pairing.pending.end();) {
+                    bool alive = false;
+                    for (auto& s : it->srcs)
+                        if (s->isConnected()) { alive = true; s->sendControl("ZU WAIT"); }
+                    if (!alive && now - it->since > std::chrono::seconds(5)) {   // le téléphone a abandonné
+                        for (auto& s : it->srcs) { s->stop(); pairing.parked.push_back(std::move(s)); }
+                        it = pairing.pending.erase(it);
+                        chromeDirty = true;
+                    } else ++it;
+                }
+                for (auto it = pairing.refusing.begin(); it != pairing.refusing.end();) {
+                    if (now - it->second < std::chrono::seconds(6) && it->first->isConnected()) { it->first->sendControl("ZU REFUSE"); ++it; continue; }
+                    it->first->stop();
+                    pairing.parked.push_back(std::move(it->first));
+                    it = pairing.refusing.erase(it);
+                }
+                if (!pairing.notice.empty()) { say(pairing.notice); pairing.notice.clear(); chromeDirty = true; }
+            }
+            const bool pushNow = ++pushTick % 5 == 0;   // réglages répétés : un téléphone qui se reconnecte les retrouve
             std::lock_guard<std::mutex> lk(reg.mu);
             for (auto& c : reg.cams) {
+                if (pushNow && !c.media && c.main) {
+                    std::lock_guard<std::mutex> lk2(pairing.mu);
+                    if (const Device* d = pairing.find(c.key)) pushDevice(c, *d);
+                }
                 if (c.main) { c.stats = c.main->snapshot(); c.rttMs = parseRtt(c.stats.transport); }
                 if (c.proxy) c.proxy->snapshot();
                 if (csv.is_open() && !c.media)
@@ -1317,6 +1560,117 @@ int main(int argc, char** argv) {
         const RECT addTile = proMode ? kPAddSource : tiles[size_t(std::min<int>(n, int(tiles.size()) - 1))];
         const int audioIdx = !n ? -1 : (cfg.afv ? pgm : std::max(0, indexByName(cfg.audioFixed) < 0 ? pgm : indexByName(cfg.audioFixed)));
 
+        // --- perte de la caméra à l'antenne : image gelée, puis bascule vers la caméra de secours (réglage par appareil)
+        if (!home && n && !tr.active()) {
+            const void* f = pgmFrames[size_t(pgm)].get();
+            const auto tnow = std::chrono::steady_clock::now();
+            if (f != lostFrame || pgm != lostPgm) { lostFrame = f; lostPgm = pgm; lostAt = tnow; }
+            else if (!cams[size_t(pgm)].media) {
+                int freeze = 0;
+                std::wstring fb;
+                {
+                    std::lock_guard<std::mutex> lk(pairing.mu);
+                    if (const Device* d = pairing.find(cams[size_t(pgm)].key)) { freeze = d->freezeMs; fb = d->fallback; }
+                }
+                const int to = fb.empty() ? -1 : indexByName(fb);
+                if (to >= 0 && to != pgm && pgmFrames[size_t(to)] && tnow - lostAt > std::chrono::milliseconds(freeze)) {
+                    say(L"Perte de " + cams[size_t(pgm)].name + L" à l'antenne : bascule vers " + fb);
+                    std::printf("[secours] %s perdue -> %s\n", narrow(cams[size_t(pgm)].name).c_str(), narrow(fb).c_str());
+                    startTransition(to, kCut, 0);
+                }
+            }
+        }
+        // --- écran Sources : caméras listées, caméra choisie, demande de connexion en tête de file
+        std::vector<int> srcRows;
+        for (int i = 0; i < n; ++i) if (!cams[size_t(i)].media) srcRows.push_back(i);
+        int selIdx = -1;
+        for (int i : srcRows) if (cams[size_t(i)].id == srcSel) selIdx = i;
+        if (selIdx < 0 && !srcRows.empty()) { selIdx = srcRows[0]; srcSel = cams[size_t(selIdx)].id; }
+        Device selDev;
+        bool selKnown = false;
+        PendView pend;
+        std::wstring pairCode;
+        {
+            std::lock_guard<std::mutex> lk(pairing.mu);
+            if (selIdx >= 0) if (const Device* d = pairing.find(cams[size_t(selIdx)].key)) { selDev = *d; selKnown = true; }
+            pend.count = int(pairing.pending.size());
+            if (!pairing.pending.empty()) {
+                auto& p = pairing.pending.front();
+                pend.key = p.key; pend.ip = p.ip; pend.caps = p.caps; pend.model = p.model; pend.cam = p.cam;
+                for (auto& s : p.srcs) if (s->label().find("/main") != std::string::npos) pend.stat = s->status();
+            }
+            pairCode = widen(pairing.code);
+        }
+        if (pend.key != pendShownKey) { pendShownKey = pend.key; pendLabel.clear(); if (focus == 50) focus = 0; }
+        const std::string selKey = selIdx >= 0 ? cams[size_t(selIdx)].key : std::string();
+        if (selKey != selLoadedFor) { selLoadedFor = selKey; selLabel = selDev.label; if (focus == 51) focus = 0; }
+        auto editSel = [&](auto change) {   // modifie l'appareil choisi, enregistre, envoie au téléphone
+            if (selIdx < 0) return;
+            Device copy;
+            {
+                std::lock_guard<std::mutex> lk(pairing.mu);
+                Device* d = pairing.find(selKey);
+                if (!d) return;
+                change(*d);
+                pairing.save();
+                copy = *d;
+            }
+            pushDevice(cams[size_t(selIdx)], copy);
+        };
+        auto acceptPending = [&] {
+            std::vector<std::unique_ptr<Source>> moved;
+            {
+                std::lock_guard<std::mutex> lk(pairing.mu);
+                auto it = std::find_if(pairing.pending.begin(), pairing.pending.end(), [&](const Pairing::Pending& p) { return p.key == pend.key; });
+                if (it == pairing.pending.end()) return;
+                moved = std::move(it->srcs);
+                Device d;
+                d.key = it->key;
+                d.model = it->model;
+                d.label = pendLabel;
+                pairing.known.push_back(d);
+                pairing.save();
+                pairing.pending.erase(it);
+            }
+            std::string newId;
+            for (auto& s : moved) {
+                s->sendControl("ZU NAME " + narrow(pendLabel));
+                std::string id, role, cam;
+                splitLabel(s->label(), id, role, cam);
+                newId = id;
+                reg.add(std::move(s));
+            }
+            if (!newId.empty()) srcSel = newId;
+            std::printf("[appairage] %s accepté\n", pend.key.c_str());
+            say((pend.model.empty() ? pend.cam : pend.model) + L" acceptée comme Cadreur");
+            focus = 0;
+        };
+        auto refusePending = [&] {
+            std::lock_guard<std::mutex> lk(pairing.mu);
+            auto it = std::find_if(pairing.pending.begin(), pairing.pending.end(), [&](const Pairing::Pending& p) { return p.key == pend.key; });
+            if (it == pairing.pending.end()) return;
+            pairing.refused.insert(it->key);
+            for (auto& s : it->srcs) { s->sendControl("ZU REFUSE"); pairing.refusing.emplace_back(std::move(s), std::chrono::steady_clock::now()); }
+            pairing.pending.erase(it);
+            pairing.notice = L"Demande refusée";
+            focus = 0;
+        };
+        auto revoke = [&](int i) {   // l'appareil devra redemander l'accès
+            if (tr.active() || i < 0 || i >= n) return;
+            {
+                std::lock_guard<std::mutex> lk(pairing.mu);
+                auto& k = pairing.known;
+                k.erase(std::remove_if(k.begin(), k.end(), [&](const Device& d) { return d.key == cams[size_t(i)].key; }), k.end());
+                pairing.save();
+            }
+            say(cams[size_t(i)].name + L" révoquée");
+            reg.remove(size_t(i));
+            if (i == pgm) pgmId.clear();
+            if (i == pvw) pvwId.clear();
+            srcSel.clear();
+        };
+
+
         // ================================================ ACCUEIL (maquette 01)
         if (home) {
             for (auto& c : cams) if (c.main) c.main->takeAudio();   // les caméras restent connectées ; leur son est ignoré ici
@@ -1365,7 +1719,7 @@ int main(int argc, char** argv) {
                 ui.text(L"ZU", rf(38, 0, 120, 84), Font::Title, colors::text);
                 ui.text(L"Régie vidéo multicaméra", rf(124, 0, 700, 84), Font::Body, colors::dim);
                 if (std::chrono::steady_clock::now() < statusUntil) ui.text(status, rf(620, 0, 1240, 84), Font::Small, amber, Align::Center);
-                ui.text(L"v0.3.1 · " + hw.windows + L" · " + hw.host, rf(1100, 0, 1680, 84), Font::Mono, colors::dim, Align::Right);
+                ui.text(L"v0.3.2 · " + hw.windows + L" · " + hw.host, rf(1100, 0, 1680, 84), Font::Mono, colors::dim, Align::Right);
                 button(kHFr, L"FR", btn, colors::text);
                 button(kHGear, L"⚙", btn, colors::text, Font::Large);
                 ui.fill(rf(0, 84, W, 85), line);
@@ -1526,6 +1880,83 @@ int main(int argc, char** argv) {
         };
         if (!gEvents.empty()) chromeDirty = true;
         for (const Ev& e : std::exchange(gEvents, {})) {
+            if (srcView) {   // ------------------------------------------------ écran Sources
+                if (e.type == Ev::Drop) { if (!addMediaFile(gpu, reg, e.file)) say(L"Média illisible"); continue; }
+                if (e.type == Ev::Char) {
+                    std::wstring* s = focus == 50 ? &pendLabel : focus == 51 ? &selLabel : nullptr;
+                    if (!s) continue;
+                    if (e.code == 8) { if (!s->empty()) s->pop_back(); }
+                    else if (e.code == 13 && focus == 50) { acceptPending(); continue; }
+                    else if (e.code == 13 || e.code == 27 || e.code == 9) { focus = 0; continue; }
+                    else if (e.code >= 32 && s->size() < 24) s->push_back(wchar_t(e.code));
+                    if (focus == 51) editSel([&](Device& d) { d.label = selLabel; });
+                    continue;
+                }
+                if (e.type == Ev::Key) {
+                    if (!focus && e.code == VK_ESCAPE) { srcView = false; chromeDirty = true; }
+                    else if (!focus && e.code == 'R' && e.ctrl) toggleRec();
+                    continue;
+                }
+                if (e.type != Ev::Down) continue;
+                const int x = e.x, y = e.y;
+                const int before = focus;
+                focus = 0;
+                if (inside(kSBack, x, y)) { srcView = false; chromeDirty = true; continue; }
+                bool done = false;
+                for (int k = 0; k < 15 && !done; ++k) {
+                    if (!inside(addRow(k), x, y)) continue;
+                    done = true;
+                    if (k == 9 || k == 10) addMediaDialog();
+                    else if (k == 0) say(L"Dans Zu Camera : scanner le QR, choisir cette régie ou saisir le code " + pairCode);
+                    else if (k == 5) say(L"Flux SRT entrant : appel vers " + widen(ip) + L", port 7401, streamid #!::r=zu/<nom>/main");
+                    else say(std::wstring(kAddKinds[k]) + L" : prochaine version");
+                }
+                if (done) continue;
+                if (!pend.key.empty()) {
+                    if (inside(kSReqName, x, y)) { focus = 50; continue; }
+                    if (inside(kSAccept, x, y)) { acceptPending(); continue; }
+                    if (inside(kSRefuse, x, y)) { refusePending(); continue; }
+                }
+                for (size_t r = 0; r < srcRows.size() && r < 8 && !done; ++r) {
+                    const int i = srcRows[r];
+                    if (inside(camBtn(int(r)), x, y)) {
+                        done = true;
+                        const auto& c = cams[size_t(i)];
+                        if (c.main && c.main->isConnected()) srcSel = c.id;
+                        else revoke(i);
+                    } else if (inside(camRow(int(r)), x, y)) { done = true; srcSel = cams[size_t(i)].id; }
+                }
+                if (done || selIdx < 0) continue;
+                if (inside(kSrcName, x, y)) { focus = selKnown ? 51 : 0; if (!selKnown) say(L"Caméra non appairée : acceptez-la d'abord"); continue; }
+                if (inside(kSRes, x, y)) {
+                    int k = 0;
+                    while (k < 3 && kHeights[k] != selDev.height) ++k;
+                    editSel([&](Device& d) { d.height = kHeights[(k + 1) % 3]; });
+                } else if (inside(kSFps, x, y)) {
+                    editSel([&](Device& d) { d.fps = d.fps == 25 ? 30 : 25; if (!d.height) d.height = 1080; });
+                } else if (inside(kSCodec, x, y)) {
+                    say(L"HEVC : prochaine version (H.264 décodé par le GPU)");
+                } else if (inside(kSBr, x, y)) {
+                    int k = 0;
+                    while (k < 6 && kRates[k] != selDev.kbps) ++k;
+                    editSel([&](Device& d) { d.kbps = kRates[(k + 1) % 6]; if (!d.height) d.height = 1080; });
+                } else if (inside(kSFreeze, x, y)) {
+                    int k = 0;
+                    while (k < 4 && kFreezes[k] != selDev.freezeMs) ++k;
+                    editSel([&](Device& d) { d.freezeMs = kFreezes[(k + 1) % 4]; });
+                } else if (inside(kSFall, x, y)) {
+                    std::vector<std::wstring> opts{L""};   // « rester figé », puis les autres sources
+                    for (int i = 0; i < n; ++i) if (i != selIdx) opts.push_back(cams[size_t(i)].name);
+                    size_t k = 0;
+                    while (k < opts.size() && opts[k] != selDev.fallback) ++k;
+                    editSel([&](Device& d) { d.fallback = opts[(k + 1) % opts.size()]; });
+                } else if (inside(kSRevoke, x, y)) {
+                    if (selKnown) revoke(selIdx);
+                } else if (before) {
+                    chromeDirty = true;
+                }
+                continue;
+            }
             if (e.type == Ev::Drop) { if (!addMediaFile(gpu, reg, e.file)) say(L"Média illisible"); continue; }
             if (e.type == Ev::Char) {
                 std::wstring* s = focusText();
@@ -1567,6 +1998,7 @@ int main(int argc, char** argv) {
                 focus = 0;
                 if (prevFocus) cfg.save();
                 if (inside(kHomeBtn, x, y)) { goHome(); if (home) break; continue; }
+                if (inside(kSrcBtn, x, y)) { srcView = true; focus = 0; chromeDirty = true; continue; }
                 if (inside(kModeSimple, x, y)) { cfg.pro = false; cfg.save(); continue; }
                 if (inside(kModePro, x, y)) { cfg.pro = true; cfg.save(); continue; }
                 if (inside(kProject, x, y)) { focus = 3; continue; }
@@ -1860,6 +2292,223 @@ int main(int argc, char** argv) {
 
         mark(5);
         gStage = 6;
+        if (srcView) {   // ================================================ SOURCES & APPAIRAGE (maquette 07)
+            const std::wstring qrText = L"ZU:" + widen(ip) + L":7401:7403:" + pairCode;
+            if (qrText != qrFor) { qrFor = qrText; qr = qrEncode(narrow(qrText)); chromeDirty = true; }
+            auto camStat = [&](int i) { return cams[size_t(i)].main ? cams[size_t(i)].main->status() : std::string(); };
+            auto camLabel = [&](int i) -> std::wstring {
+                std::lock_guard<std::mutex> lk(pairing.mu);
+                const Device* d = pairing.find(cams[size_t(i)].key);
+                return cams[size_t(i)].name + (d && !d->label.empty() ? L" · " + upper(d->label) : L"");
+            };
+            auto stateOf = [&](int i, Color& col) -> std::wstring {
+                const auto& c = cams[size_t(i)];
+                const std::string st = camStat(i);
+                const int bat = st.empty() || statField(st, "bat").empty() ? 100 : std::atoi(statField(st, "bat").c_str());
+                if (!c.main || !c.main->isConnected()) { col = colors::dim; return L"Reconnexion…"; }
+                if (i == pgm) { col = red; return L"PGM"; }
+                if (cfg.pro && i == pvw) { col = green; return L"PVW"; }
+                if (c.rttMs > 60 || bat < 15) { col = amber; return L"ALERTE"; }
+                col = colors::dim;
+                return L"Disponible";
+            };
+            if (chromeDirty || gFrameNo % 10 == 0 || focus) {
+                chromeDirty = false;
+                ui.begin();
+                ui.clear(Color{0.035f, 0.04f, 0.05f, 1.f});
+                // barre du haut
+                ui.fill(rf(0, 0, W, 76), Color{0.055f, 0.06f, 0.07f});
+                ui.fill(rf(0, 75, W, 76), line);
+                button(kSBack, L"← Régie", btn, colors::text);
+                ui.text(L"Sources", rf(168, 0, 400, 76), Font::Normal, colors::text);
+                if (std::chrono::steady_clock::now() < statusUntil) ui.text(status, rf(420, 0, 1180, 76), Font::Small, amber, Align::Center);
+                ui.text(L"Projet « " + cfg.project + L" » · " + widen(ip) + L" · découverte UDP 7400 · SRT 7401 / 7403", rf(1100, 0, 1900, 76), Font::Body, colors::dim, Align::Right);
+
+                // ajouter une source
+                card(kSLeft);
+                label(L"AJOUTER UNE SOURCE", 36, 98);
+                for (int k = 0; k < 15; ++k) {
+                    const RECT r = addRow(k);
+                    if (k == 0) {
+                        ui.fill(rf(r), blueDeep, 9);
+                        ui.frame(rf(r), blue, 2, 9);
+                    }
+                    const bool ok = addKindReady(k);
+                    ui.text(kAddKinds[k], rf(float(r.left) + 14, float(r.top), float(r.right) - 70, float(r.bottom)), Font::Body, ok ? colors::text : colors::dim);
+                    if (k == 0) ui.text(std::to_wstring(srcRows.size()), rf(float(r.right) - 60, float(r.top), float(r.right) - 14, float(r.bottom)), Font::Normal, colors::text, Align::Right);
+                    else if (!ok) ui.text(k == 13 ? L"phase 7" : k == 14 ? L"futur" : L"à venir", rf(float(r.right) - 90, float(r.top), float(r.right) - 12, float(r.bottom)), Font::Small, colors::dim, Align::Right);
+                }
+
+                // QR et code
+                card(kSQr);
+                {
+                    const float m = 5, q = 2;   // taille d'un module, zone calme (modules)
+                    const float x0 = 362, y0 = 160, side = (float(qr.size) + 2 * q) * m;
+                    ui.fill(rf(x0, y0, x0 + side, y0 + side), Color{1, 1, 1, 1}, 8);
+                    for (int yy = 0; yy < qr.size; ++yy)
+                        for (int xx = 0; xx < qr.size; ++xx)
+                            if (qr.at(xx, yy)) ui.fill(rf(x0 + (q + float(xx)) * m, y0 + (q + float(yy)) * m, x0 + (q + float(xx) + 1) * m, y0 + (q + float(yy) + 1) * m), Color{0, 0, 0, 1});
+                    label(L"CONNECTER UNE CAMÉRA", 572, 150);
+                    ui.textBlock(L"Dans Zu Camera : scanner ce QR, ou choisir la régie dans la liste, ou saisir le code.", rf(572, 174, 900, 262), Font::Body, colors::text);
+                    ui.text(pairCode.substr(0, 3) + L" " + pairCode.substr(3), rf(572, 258, 900, 336), Font::Huge, colors::text);
+                    uint32_t h = 2166136261u;
+                    for (char ch : narrow(hw.host) + ip) h = (h ^ uint8_t(ch)) * 16777619u;
+                    ui.textBlock(wfmt(L"Empreinte régie %02X:%02X:%02X:%02X", h >> 24, (h >> 16) & 255, (h >> 8) & 255, h & 255) +
+                                     L" · code à usage unique, renouvelé toutes les 5 min",
+                                 rf(572, 340, 900, 404), Font::Small, colors::dim);
+                }
+
+                // demande de connexion
+                if (!pend.key.empty()) {
+                    ui.fill(rf(kSReq), ui_colors::card, 12);
+                    ui.frame(rf(kSReq), blue, 2, 12);
+                    ui.dot(952, 113, 6, blue);
+                    label(L"DEMANDE DE CONNEXION" + (pend.count > 1 ? L" · " + std::to_wstring(pend.count) + L" EN ATTENTE" : std::wstring()), 966, 100, 520, blue);
+                    ui.text(pend.model.empty() ? pend.cam : pend.model, rf(944, 128, 1480, 170), Font::Large, colors::text);
+                    std::wstring wifi = L"—";
+                    if (!pend.stat.empty()) {
+                        const int f = std::atoi(statField(pend.stat, "f").c_str());
+                        wifi = (f > 4900 ? L"5 GHz" : f > 0 ? L"2,4 GHz" : L"?") + std::wstring(L" · ") + widen(statField(pend.stat, "rssi")) + L" dBm · " +
+                               widen(statField(pend.stat, "lk")) + L" Mb/s";
+                    }
+                    const std::pair<const wchar_t*, std::wstring> rows[4] = {
+                        {L"Adresse", widen(pend.ip)}, {L"Clé appareil", prettyKey(pend.key)},
+                        {L"Capacités", pend.caps.empty() ? L"—" : widen(pend.caps)}, {L"Wi-Fi", wifi}};
+                    for (int k = 0; k < 4; ++k) {
+                        const float y = 172.f + float(k) * 24;
+                        ui.text(rows[k].first, rf(944, y, 1080, y + 24), Font::Small, colors::dim);
+                        ui.text(rows[k].second, rf(1080, y, 1480, y + 24), k < 2 ? Font::Mono : Font::Small, colors::text);
+                    }
+                    ui.text(L"Nom dans la production", rf(944, 270, 1480, 298), Font::Small, colors::dim);
+                    field(kSReqName, pendLabel.empty() && focus != 50 ? std::wstring() : pend.cam + L" · " + pendLabel, focus == 50);
+                    if (pendLabel.empty() && focus != 50)
+                        ui.text(pend.cam + L" · nom du poste (ex. BALCON)", rf(float(kSReqName.left) + 14, float(kSReqName.top), float(kSReqName.right), float(kSReqName.bottom)), Font::Body, colors::dim);
+                    button(kSRefuse, L"Refuser", btn, colors::text);
+                    button(kSAccept, L"Accepter comme Cadreur", blue, colors::text, Font::Button, blue);
+                } else {
+                    card(kSReq);
+                    label(L"DEMANDE DE CONNEXION", 944, 100);
+                    ui.text(L"Aucune demande en attente", rf(944, 128, 1480, 170), Font::Large, colors::dim);
+                    ui.textBlock(L"Une caméra qui se connecte avec le bon code (ou le QR) est acceptée d'office. Sans code, sa demande apparaît ici : "
+                                 L"vous l'acceptez ou la refusez. Une caméra acceptée se reconnecte ensuite toute seule.",
+                                 rf(944, 180, 1480, 300), Font::Body, colors::dim);
+                }
+
+                // tableau des caméras
+                card(kSTable);
+                const float cx[7] = {364, 560, 718, 970, 1140, 1236, 1356};
+                const wchar_t* heads[6] = {L"NOM", L"APPAREIL", L"FLUX", L"RÉSEAU", L"BATTERIE", L"ÉTAT"};
+                for (int k = 0; k < 6; ++k) label(heads[k], cx[k], 450);
+                ui.fill(rf(352, 488, 1488, 489), line);
+                if (srcRows.empty())
+                    ui.text(L"Aucune caméra : lancez Zu Camera sur un téléphone relié au même Wi-Fi.", rf(364, 500, 1480, 556), Font::Body, colors::dim);
+                for (size_t r = 0; r < srcRows.size() && r < 8; ++r) {
+                    const int i = srcRows[r];
+                    const auto& c = cams[size_t(i)];
+                    const RECT rr = camRow(int(r));
+                    if (i == selIdx) ui.fill(rf(rr), Color{0.09f, 0.1f, 0.13f}, 8);
+                    ui.fill(rf(float(rr.left), float(rr.bottom), float(rr.right), float(rr.bottom) + 1), line);
+                    const std::string st = camStat(i);
+                    const float t = float(rr.top), b = float(rr.bottom);
+                    ui.textBlock(camLabel(i), rf(cx[0], t + 8, cx[1] - 10, b), Font::Button, colors::text);
+                    std::wstring model = c.model;
+                    { std::lock_guard<std::mutex> lk(pairing.mu); if (const Device* d = pairing.find(c.key)) if (!d->model.empty()) model = d->model; }
+                    ui.textBlock(model.empty() ? L"—" : model, rf(cx[1], t + 8, cx[2] - 10, b), Font::Body, colors::text);
+                    std::wstring flux = L"—";
+                    if (!statField(st, "h").empty())
+                        flux = L"main " + widen(statField(st, "h")) + L"p" + widen(statField(st, "fps")) + (statField(st, "proxy") == "1" ? L" + proxy 360p" : L"");
+                    else if (c.stats.height)
+                        flux = wfmt(L"main %dp%.0f", c.stats.height, c.stats.decodeFps) + (c.proxy ? L" + proxy" : L"");
+                    const bool on = c.main && c.main->isConnected();
+                    ui.textBlock(on ? flux : L"—", rf(cx[2], t + 8, cx[3] - 10, b), Font::Mono, colors::text);
+                    const bool slow = c.rttMs > 60;
+                    ui.textBlock(on && c.rttMs >= 0 ? wfmt(L"RTT %.0f ms · %.1f Mb/s", c.rttMs, c.stats.inputMbps) : L"—", rf(cx[3], t + 8, cx[4] - 10, b), Font::Mono, slow ? amber : colors::text);
+                    const std::string bat = statField(st, "bat");
+                    ui.text(on && !bat.empty() ? widen(bat) + L" %" : L"—", rf(cx[4], t, cx[5] - 10, b), Font::Body, !bat.empty() && std::atoi(bat.c_str()) < 20 ? amber : colors::text);
+                    Color sc = colors::dim;
+                    const std::wstring sname = stateOf(i, sc);
+                    const bool plain = sname == L"Disponible" || sname == L"Reconnexion…";
+                    ui.text(sname, rf(cx[5], t, cx[6] - 10, b), plain ? Font::Body : Font::Button, sc);
+                    button(camBtn(int(r)), on ? L"Régler" : L"Révoquer", btn, colors::text);
+                }
+
+                // réglages de la caméra choisie
+                card(kSRight);
+                if (selIdx < 0) {
+                    label(L"RÉGLAGES", 1530, 98);
+                    ui.textBlock(L"Choisissez une caméra dans le tableau.", rf(1530, 130, 1890, 200), Font::Body, colors::dim);
+                } else {
+                    label(L"RÉGLAGES · " + upper(camLabel(selIdx)), 1530, 98, 370);
+                    ui.fill(rf(kSPrev), Color{0.07f, 0.075f, 0.09f}, 8);
+                    auto small = [&](const std::wstring& s, float x, float y) { ui.text(s, rf(x, y, x + 360, y + 26), Font::Small, colors::dim); };
+                    small(L"Nom dans la production", 1530, 342);
+                    field(kSrcName, focus == 51 ? selLabel : (selLabel.empty() ? std::wstring() : selLabel), focus == 51);
+                    if (selLabel.empty() && focus != 51) ui.text(L"ex. BALCON, CHORALE…", rf(float(kSrcName.left) + 14, float(kSrcName.top), float(kSrcName.right), float(kSrcName.bottom)), Font::Body, colors::dim);
+                    small(L"Résolution", 1530, 424);
+                    small(L"Images/s", 1716, 424);
+                    small(L"Codec", 1530, 504);
+                    small(L"Débit plafond", 1716, 504);
+                    auto select = [&](const RECT& r, const std::wstring& s, bool dim = false) {
+                        ui.fill(rf(r), ui_colors::field, 8);
+                        ui.frame(rf(r), line, 1.5f, 8);
+                        ui.text(s, rf(float(r.left) + 14, float(r.top), float(r.right) - 30, float(r.bottom)), Font::Body, dim ? colors::dim : colors::text);
+                        ui.text(L"▾", rf(float(r.right) - 30, float(r.top), float(r.right) - 8, float(r.bottom)), Font::Small, colors::dim, Align::Center);
+                    };
+                    select(kSRes, selDev.height ? std::to_wstring(selDev.height) + L"p" : L"Téléphone");
+                    select(kSFps, std::to_wstring(selDev.fps ? selDev.fps : 30));
+                    select(kSCodec, L"H.264", true);
+                    select(kSBr, selDev.kbps ? wfmt(L"%d Mb/s", selDev.kbps / 1000) : L"Téléphone");
+                    ui.textBlock(selDev.height ? L"Envoyé au téléphone : il relance son flux (1 à 2 s d'image figée)."
+                                               : L"« Téléphone » : la qualité reste celle choisie dans Zu Camera.",
+                                 rf(1530, 584, 1890, 640), Font::Small, colors::dim);
+                    label(L"SI PERTE À L'ANTENNE", 1530, 648);
+                    small(L"Geler la dernière image", 1530, 664);
+                    select(kSFreeze, selDev.freezeMs >= 1000 ? wfmt(L"%d s", selDev.freezeMs / 1000) : wfmt(L"%d ms", selDev.freezeMs));
+                    small(L"Puis", 1530, 744);
+                    select(kSFall, selDev.fallback.empty() ? L"Rester figé sur la dernière image" : L"Basculer vers " + selDev.fallback);
+                    ui.textBlock(L"Une caméra « à l'antenne » qui n'envoie plus d'image est remplacée automatiquement après ce délai.",
+                                 rf(1530, 826, 1890, 910), Font::Small, colors::dim);
+                    if (selKnown) button(kSRevoke, L"Révoquer cet appareil", btn, red, Font::Button, Color{0.4f, 0.12f, 0.12f});
+                }
+                ui.end();
+                ++chromeCount;
+            }
+            gpu.ctx->CopyResource(uiTex.Get(), chromeTex.Get());
+            if (selIdx >= 0 && tileFrames[size_t(selIdx)]) comp.blit(*tileFrames[size_t(selIdx)], uiTex.Get(), kSPrev);
+            over.begin();
+            if (selIdx >= 0) {
+                const RECT& r = kSPrev;
+                over.fill(rf(float(r.left), float(r.bottom) - 40, float(r.right), float(r.bottom)), Color{0, 0, 0, 0.6f});
+                over.text(upper(camLabel(selIdx)), rf(float(r.left) + 12, float(r.bottom) - 40, float(r.right) - 8, float(r.bottom)), Font::Button, colors::text);
+                Color sc = colors::dim;
+                const std::wstring s = stateOf(selIdx, sc);
+                if (s != L"Disponible" && s != L"Reconnexion…") {
+                    const float w = over.measure(s, Font::Mono) + 18;
+                    over.fill(rf(float(r.left), float(r.top), float(r.left) + w, float(r.top) + 28), sc, 4);
+                    over.text(s, rf(float(r.left), float(r.top), float(r.left) + w, float(r.top) + 28), Font::Mono, Color{0.05f, 0.05f, 0.06f, 1}, Align::Center);
+                }
+                const std::string st = camStat(selIdx);
+                if (!statField(st, "h").empty()) {
+                    const std::wstring q = widen(statField(st, "h")) + L"p" + widen(statField(st, "fps"));
+                    const float w = over.measure(q, Font::Mono) + 18;
+                    over.fill(rf(float(r.right) - w, float(r.top), float(r.right), float(r.top) + 28), Color{0, 0, 0, 0.7f}, 4);
+                    over.text(q, rf(float(r.right) - w, float(r.top), float(r.right), float(r.top) + 28), Font::Mono, colors::text, Align::Center);
+                }
+            }
+            over.end();
+            {
+                ComPtr<ID3D11Texture2D> back;
+                swap->GetBuffer(0, IID_PPV_ARGS(&back));
+                gpu.ctx->CopyResource(back.Get(), uiTex.Get());
+                swap->Present(1, 0);
+            }
+            if (n) { pgmId = cams[size_t(std::clamp(pgm, 0, n - 1))].id; pvwId = cams[size_t(std::clamp(pvw, 0, n - 1))].id; }
+            mark(7);
+            gStage = 8;
+            perSecond();
+            continue;
+        }
+
         // --- interface
         using namespace ui_colors;
         const RECT pgmRect = pro ? kPPgm : kSPgm;
@@ -1882,8 +2531,11 @@ int main(int argc, char** argv) {
         ui.text(L"SIMPLE", rf(kModeSimple), Font::Label, pro ? colors::dim : colors::text, Align::Center);
         ui.fill(rf(kModePro), pro ? blue : Color{0, 0, 0, 0}, 7);
         ui.text(L"PRO", rf(kModePro), Font::Label, pro ? colors::text : colors::dim, Align::Center);
+        ui.fill(rf(kSrcBtn), pend.count ? blueDeep : btn, 9);
+        ui.frame(rf(kSrcBtn), pend.count ? blue : line, 1.5f, 9);
+        ui.text(pend.count ? L"Sources  ● " + std::to_wstring(pend.count) : L"Sources", rf(kSrcBtn), Font::Label, pend.count ? colors::text : colors::dim, Align::Center);
         if (std::chrono::steady_clock::now() < statusUntil)
-            ui.text(status, rf(540, 0, pro ? 1020 : 1280, 60), Font::Small, amber, Align::Center);
+            ui.text(status, rf(690, 0, pro ? 1020 : 1280, 60), Font::Small, amber, Align::Center);
         if (pro) {
             SYSTEMTIME st;
             GetLocalTime(&st);
@@ -1893,7 +2545,7 @@ int main(int argc, char** argv) {
             if (rec.active()) pill(1212, 12, 210, 36, L"● REC " + hms(secsRec), redDeep, red, red);
             else pill(1212, 12, 210, 36, L"○ REC", btn, colors::dim, line);
             pill(1432, 12, 132, 36, L"HORS DIRECT", btn, colors::dim, line);
-            ui.text(fmt(L"CPU %.0f %%", cpu) + L" · " + std::to_wstring(lateFrames) + L" img perdue" + (lateFrames > 1 ? L"s" : L""),
+            ui.text(wfmt(L"CPU %.0f %%", cpu) + L" · " + std::to_wstring(lateFrames) + L" img perdue" + (lateFrames > 1 ? L"s" : L""),
                     rf(1574, 0, 1906, 60), Font::Mono, colors::dim, Align::Right);
         } else {
             if (rec.active()) pill(1480, 12, 220, 38, L"● REC " + hms(secsRec), redDeep, red, red);

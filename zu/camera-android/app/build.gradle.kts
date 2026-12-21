@@ -11,8 +11,8 @@ android {
         applicationId = "zu.camera"
         minSdk = 29          // MediaFormat.KEY_MAX_B_FRAMES, WifiLock faible latence
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 3
+        versionName = "0.3.0"
     }
 
     buildTypes {
@@ -34,4 +34,5 @@ kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarg
 dependencies {
     implementation(project(":tsmux"))
     implementation("io.github.thibaultbee.srtdroid:srtdroid-core:1.9.5")
+    implementation("com.google.android.gms:play-services-code-scanner:16.1.0")   // lecture du QR de la régie (Google Play services)
 }

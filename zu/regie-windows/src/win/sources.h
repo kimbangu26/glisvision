@@ -44,6 +44,8 @@ public:
     bool isConnected() const { return connected_; }
 
     const std::string& label() const { return label_; }
+    std::string streamId;                 // identité annoncée par la caméra (SRT Access Control : r=, u=, n=, k=…)
+    std::string status() const { std::lock_guard<std::mutex> lk(statusMu_); return status_; }   // dernier « ZU STAT … » reçu
     FramePtr latest() {
         std::lock_guard<std::mutex> lk(mu_);
         return latest_;
@@ -75,6 +77,8 @@ protected:
 
     GpuContext& gpu_;
     std::string label_;
+    mutable std::mutex statusMu_;
+    std::string status_;
     std::atomic<bool> running_{true};
     std::atomic<bool> connected_{false};
 

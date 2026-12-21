@@ -52,6 +52,7 @@ class MainActivity : Activity() {
     private lateinit var regiesBox: LinearLayout
     private lateinit var regiesEmpty: TextView
     private lateinit var host: EditText
+    private lateinit var code: EditText
     private lateinit var camera: Spinner
     private lateinit var resolution: Spinner
     private lateinit var rotation: Spinner
@@ -68,6 +69,17 @@ class MainActivity : Activity() {
     private val prefs by lazy { getSharedPreferences("zu-camera", Context.MODE_PRIVATE) }
     private val finder by lazy { RegieFinder(this) }
     private var shownRegies = ""
+    private var shownPipeline: Pipeline? = null
+
+    /** Clé de cet appareil pour l'appairage : tirée au hasard une fois, puis gardée. */
+    private val deviceKey: String by lazy {
+        prefs.getString("deviceKey", null) ?: (1..4).joinToString("") { "%02X".format((0..255).random()) }.also {
+            prefs.edit().putString("deviceKey", it).apply()
+        }
+    }
+    private val model: String by lazy {
+        android.provider.Settings.Global.getString(contentResolver, "device_name") ?: android.os.Build.MODEL
+    }
 
     private val conn = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
@@ -82,6 +94,11 @@ class MainActivity : Activity() {
         override fun run() {
             service?.pipeline?.setDisplayRotation((display?.rotation ?: 0) * 90)   // suit le retournement du téléphone
             val p = service?.pipeline
+            if (p !== shownPipeline) {   // chaîne relancée (réglages imposés par la régie) : on rebranche l'aperçu
+                shownPipeline = p
+                attachPreview()
+                p?.setRotation(rotation.selectedItemPosition * 90)
+            }
             val on = p?.tallyOnAir() == true
             val pv = !on && p?.tallyPreview() == true
             tally.visibility = if (on || pv) View.VISIBLE else View.GONE
@@ -111,6 +128,8 @@ class MainActivity : Activity() {
         battery = findViewById(R.id.battery); stats = findViewById(R.id.stats)
         startStop = findViewById(R.id.startStop); settingsBtn = findViewById(R.id.settingsBtn); settings = findViewById(R.id.settings)
         regiesBox = findViewById(R.id.regies); regiesEmpty = findViewById(R.id.regiesEmpty)
+        code = findViewById(R.id.code)
+        findViewById<Button>(R.id.scanQr).setOnClickListener { scanQr() }
         host = findViewById(R.id.host); camera = findViewById(R.id.camera)
         resolution = findViewById(R.id.resolution); rotation = findViewById(R.id.rotation)
         bitrate = findViewById(R.id.bitrate); latency = findViewById(R.id.latency)
@@ -211,6 +230,9 @@ class MainActivity : Activity() {
             .putExtra(CaptureService.EXTRA_BITRATE, kbps * 1000)
             .putExtra(CaptureService.EXTRA_PROXY, proxy.isChecked)
             .putExtra(CaptureService.EXTRA_CAMERA, "cam${camera.selectedItemPosition + 1}")
+            .putExtra(CaptureService.EXTRA_KEY, deviceKey)
+            .putExtra(CaptureService.EXTRA_MODEL, model)
+            .putExtra(CaptureService.EXTRA_CODE, code.text.toString().filter { it.isDigit() })
         showSettings(false)
         startForegroundService(i)
         bindService(Intent(this, CaptureService::class.java), conn, 0)
@@ -238,12 +260,16 @@ class MainActivity : Activity() {
         startStop.isActivated = running
         val target = host.text.toString().trim()
         state.text = when {
+            p == null && CaptureService.stopReason != null -> "${CaptureService.stopReason} · saisissez le code de la régie ou demandez à la régie d'accepter"
             p == null && service?.startError != null -> "Erreur : ${service?.startError}"
             p == null -> if (target.isEmpty()) "Arrêtée · aucune régie choisie" else "Arrêtée · régie $target"
             !p.connected -> "Connexion à la régie $target…"
+            p.waiting() -> "En attente : acceptez cette caméra sur la régie (écran Sources)"
             else -> p.statusLine()
         }
-        state.setTextColor(if (p != null && !p.connected) Color.parseColor("#F2A33A") else Color.parseColor("#B8BEC8"))
+        val named = p?.assignedName.orEmpty()
+        camName.text = camera.selectedItem.toString() + if (named.isNotEmpty()) " · $named" else ""
+        state.setTextColor(if (p != null && (!p.connected || p.waiting())) Color.parseColor("#F2A33A") else Color.parseColor("#B8BEC8"))
         val bm = getSystemService(BatteryManager::class.java)
         battery.text = "Batterie ${bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)} %"
         stats.visibility = if (showStats.isChecked && p != null) View.VISIBLE else View.GONE
@@ -277,6 +303,23 @@ class MainActivity : Activity() {
             }
             regiesBox.addView(b, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = 8 })
         }
+    }
+
+    /** QR de l'écran Sources de la régie : « ZU:<adresse>:<port principal>:<port proxy>:<code> ». */
+    private fun scanQr() {
+        if (service?.pipeline != null) stopCapture()   // le lecteur a besoin de la caméra
+        val opts = com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions.Builder()
+            .setBarcodeFormats(com.google.mlkit.vision.barcode.common.Barcode.FORMAT_QR_CODE).build()
+        com.google.mlkit.vision.codescanner.GmsBarcodeScanning.getClient(this, opts).startScan()
+            .addOnSuccessListener { b ->
+                val p = b.rawValue.orEmpty().split(':')
+                if (p.size != 5 || p[0] != "ZU") { state.text = "Ce QR n'est pas celui d'une régie Zu"; return@addOnSuccessListener }
+                host.setText(p[1]); mainPort.setText(p[2]); proxyPort.setText(p[3]); code.setText(p[4])
+                prefs.edit().putString("host", p[1]).putInt("mainPort", p[2].toIntOrNull() ?: 7401)
+                    .putInt("proxyPort", p[3].toIntOrNull() ?: 7403).apply()
+                ui.postDelayed({ startCapture() }, 600)
+            }
+            .addOnFailureListener { state.text = "Lecture du QR impossible : ${it.message}" }
     }
 
     private fun choose(r: RegieFinder.Regie) {

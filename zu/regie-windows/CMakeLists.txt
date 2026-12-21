@@ -37,6 +37,7 @@ add_executable(zu_regie WIN32
     src/win/ui.cpp
     src/win/audio_out.cpp
     src/win/media.cpp
+    src/win/qr.cpp
     src/win/main.cpp
     src/win/gpu.cpp
     src/win/guids.cpp

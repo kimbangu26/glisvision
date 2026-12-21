@@ -32,6 +32,9 @@ data class SpikeConfig(
     val fps: Int = 30,
     val cameraLabel: String = "cam1",
     val proxyEnabled: Boolean = true,
+    val deviceKey: String = "",      // clé de l'appareil (appairage), 8 caractères hexadécimaux
+    val model: String = "",          // « Galaxy A05 »
+    val pairCode: String = "",       // code à 6 chiffres affiché par la régie (ou lu dans son QR)
 )
 
 /**
@@ -101,7 +104,7 @@ class Pipeline(private val ctx: Context, val cfg: SpikeConfig) {
             val t = ticks(ptsUs * 1000)
             if (t >= 0) { mainMux.writeVideo(au, t, keyFrame = key); mainMux.flush() }
         }
-        mainLink = SrtLink("main", cfg.host, cfg.mainPort, cfg.latencyMs, "#!::r=zu/${cfg.cameraLabel}/main,m=publish",
+        mainLink = SrtLink("main", cfg.host, cfg.mainPort, cfg.latencyMs, streamId("main"),
             onConnected = { mainEnc.requestKeyFrame() }, onControl = ::onControl)
 
         // Flux proxy (vidéo seule, pour le Multiview)
@@ -113,7 +116,7 @@ class Pipeline(private val ctx: Context, val cfg: SpikeConfig) {
                 if (t >= 0) { pm.writeVideo(au, t, keyFrame = key); pm.flush() }
             }
             proxyEnc = pe
-            proxyLink = SrtLink("proxy", cfg.host, cfg.proxyPort, cfg.latencyMs, "#!::r=zu/${cfg.cameraLabel}/proxy,m=publish",
+            proxyLink = SrtLink("proxy", cfg.host, cfg.proxyPort, cfg.latencyMs, streamId("proxy"),
                 onConnected = { pe.requestKeyFrame() }, onControl = ::onControl)
         }
 
@@ -132,12 +135,30 @@ class Pipeline(private val ctx: Context, val cfg: SpikeConfig) {
         }
 
         mainLink.start()
+        camHandler.postDelayed(statusTick, 1000)
         proxyLink?.start()
         audio.start()
         openCamera(mgr, camId, camSurface, fpsRange)
     }
 
+    /** État envoyé à la régie toutes les 2 s (écran Sources : batterie, Wi-Fi, qualité). */
+    private val statusTick = object : Runnable {
+        override fun run() {
+            runCatching { mainLink.offer(statusMessage().toByteArray(Charsets.UTF_8)) }
+            camHandler.postDelayed(this, 2000)
+        }
+    }
+
+    private fun statusMessage(): String {
+        val bat = ctx.getSystemService(android.os.BatteryManager::class.java).getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY)
+        @Suppress("DEPRECATION")
+        val wi = ctx.applicationContext.getSystemService(android.net.wifi.WifiManager::class.java).connectionInfo
+        return "ZU STAT bat=$bat rssi=${wi.rssi} f=${wi.frequency} lk=${wi.linkSpeed} h=${cfg.mainHeight} fps=${cfg.fps} " +
+            "br=${cfg.mainBitrate / 1000} proxy=${if (cfg.proxyEnabled) 1 else 0}"
+    }
+
     fun stop() {
+        camHandler.removeCallbacks(statusTick)
         runCatching { session?.close() }
         runCatching { camera?.close() }
         camThread.quitSafely()
@@ -157,7 +178,39 @@ class Pipeline(private val ctx: Context, val cfg: SpikeConfig) {
     @Volatile private var preview = false
     @Volatile private var lastTallyAt = 0L
 
+    /** Identité annoncée à la régie (SRT Access Control) : flux, clé de l'appareil, modèle, code, capacités. */
+    private fun streamId(flow: String): String {
+        fun clean(s: String) = s.replace(',', ' ').replace('=', ' ').take(40)
+        return "#!::r=zu/${cfg.cameraLabel}/$flow,m=publish,u=${cfg.deviceKey},n=${clean(cfg.model)},k=${cfg.pairCode}," +
+            "c=${clean("${cfg.mainHeight}p${cfg.fps} · H.264 · Android ${android.os.Build.VERSION.RELEASE}")}"
+    }
+
+    /** La régie a refusé cette caméra (écran Sources). */
+    @Volatile var onRefused: (() -> Unit)? = null
+    /** La régie impose hauteur, images/s et débit (kb/s). */
+    @Volatile var onReconfigure: ((Int, Int, Int) -> Unit)? = null
+    /** Nom donné par la régie (« BALCON ») ; vide tant qu'elle n'en a pas donné. */
+    @Volatile var assignedName = ""
+        private set
+    @Volatile private var lastWaitAt = 0L
+    /** Connectée mais pas encore acceptée sur la régie. */
+    fun waiting(): Boolean = connected && SystemClock.elapsedRealtime() - lastWaitAt < 3000
+
     private fun onControl(msg: String) {
+        when {
+            msg == "ZU WAIT" -> { lastWaitAt = SystemClock.elapsedRealtime(); return }
+            msg == "ZU REFUSE" -> { onRefused?.invoke(); return }
+            msg.startsWith("ZU NAME") -> { assignedName = msg.removePrefix("ZU NAME").trim(); lastWaitAt = 0; return }
+            msg.startsWith("ZU CONF ") -> {
+                val kv = msg.removePrefix("ZU CONF ").split(' ').mapNotNull { it.split('=').takeIf { p -> p.size == 2 } }
+                    .associate { it[0] to (it[1].toIntOrNull() ?: 0) }
+                val h = kv["h"] ?: 0; val fps = kv["fps"] ?: 0; val br = kv["br"] ?: 0
+                if (h in listOf(720, 1080) && fps in 15..60 && br in 500..40_000 &&
+                    (h != cfg.mainHeight || fps != cfg.fps || br * 1000 != cfg.mainBitrate)) onReconfigure?.invoke(h, fps, br)
+                return
+            }
+        }
+        lastWaitAt = 0
         when (msg) {
             "ZU TALLY PGM" -> { onAir = true; preview = false; lastTallyAt = SystemClock.elapsedRealtime() }
             "ZU TALLY PVW" -> { onAir = false; preview = true; lastTallyAt = SystemClock.elapsedRealtime() }

@@ -28,6 +28,11 @@ class CaptureService : Service() {
         const val EXTRA_BITRATE = "bitrate"
         const val EXTRA_PROXY = "proxy"
         const val EXTRA_CAMERA = "camera"
+        const val EXTRA_KEY = "deviceKey"
+        const val EXTRA_MODEL = "model"
+        const val EXTRA_CODE = "pairCode"
+        /** Pourquoi la capture s'est arrêtée d'elle-même (refus de la régie), pour l'écran. */
+        @Volatile var stopReason: String? = null
     }
 
     inner class LocalBinder : Binder() { val service get() = this@CaptureService }
@@ -75,9 +80,13 @@ class CaptureService : Service() {
             mainBitrate = intent.getIntExtra(EXTRA_BITRATE, 10_000_000),
             proxyEnabled = intent.getBooleanExtra(EXTRA_PROXY, true),
             cameraLabel = intent.getStringExtra(EXTRA_CAMERA) ?: "cam1",
+            deviceKey = intent.getStringExtra(EXTRA_KEY) ?: "",
+            model = intent.getStringExtra(EXTRA_MODEL) ?: "",
+            pairCode = intent.getStringExtra(EXTRA_CODE) ?: "",
         )
+        stopReason = null
         try {
-            pipeline = Pipeline(this, cfg).also { it.start() }
+            pipeline = newPipeline(cfg)
             startError = null
         } catch (t: Throwable) {
             Log.e("ZuService", "démarrage impossible", t)
@@ -85,6 +94,28 @@ class CaptureService : Service() {
             stopSelf()
         }
         return START_NOT_STICKY
+    }
+
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+
+    /** Crée et démarre la chaîne ; la régie peut ensuite la refuser ou demander d'autres réglages. */
+    private fun newPipeline(cfg: SpikeConfig): Pipeline = Pipeline(this, cfg).also { p ->
+        p.onRefused = { main.post { stopReason = "Refusée par la régie"; stopSelf() } }
+        p.onReconfigure = { h, fps, kbps -> main.post { reconfigure(h, fps, kbps) } }
+        p.start()
+    }
+
+    /** Réglages imposés par la régie (écran Sources) : on relance la chaîne, la régie garde la dernière image 1 à 2 s. */
+    private fun reconfigure(h: Int, fps: Int, kbps: Int) {
+        val old = pipeline ?: return
+        val cfg = old.cfg.copy(mainWidth = h * 16 / 9, mainHeight = h, fps = fps, mainBitrate = kbps * 1000)
+        if (cfg == old.cfg) return
+        Log.i("ZuService", "régie : ${h}p$fps $kbps kb/s")
+        getSharedPreferences("zu-camera", MODE_PRIVATE).edit()
+            .putInt("res", if (h == 720) 1 else 0).putInt("bitrateKbps", kbps).apply()
+        runCatching { old.stop() }
+        pipeline = null
+        try { pipeline = newPipeline(cfg) } catch (t: Throwable) { startError = t.message; stopSelf() }
     }
 
     override fun onDestroy() {

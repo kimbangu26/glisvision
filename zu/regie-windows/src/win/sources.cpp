@@ -1,5 +1,6 @@
 #include "sources.h"
 
+#include <cstring>
 #include <winsock2.h>
 #include <ws2tcpip.h>
 
@@ -171,6 +172,11 @@ void SrtSource::run() {
             if (running_) std::printf("[%s] déconnecté : %s\n", label_.c_str(), srt_getlasterror_str());
             break;
         }
+        if (n > 3 && std::memcmp(buf, "ZU ", 3) == 0) {   // état envoyé par la caméra (batterie, Wi-Fi…), pas de la vidéo
+            std::lock_guard<std::mutex> lk(statusMu_);
+            status_.assign(buf, size_t(n));
+            continue;
+        }
         feedTs(reinterpret_cast<const uint8_t*>(buf), size_t(n));
     }
     connected_ = false;   // la dernière image reste affichée (gel) ; le compositeur l'indique
@@ -243,7 +249,9 @@ void SrtListener::run() {
         if (label.empty()) label = "srt:" + std::to_string(port_);
         label += std::string(" @") + ip;
         std::printf("[srt] connexion acceptée : %s (streamid \"%s\")\n", label.c_str(), id.c_str());
-        onSource_(std::make_unique<SrtSource>(*gpu_, label, c));
+        auto src = std::make_unique<SrtSource>(*gpu_, label, c);
+        src->streamId = id;
+        onSource_(std::move(src));
     }
 }
 
