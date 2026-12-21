@@ -177,6 +177,10 @@ void SrtSource::run() {
             status_.assign(buf, size_t(n));
             continue;
         }
+        {
+            std::lock_guard<std::mutex> lk(isoMu_);
+            if (iso_) { std::fwrite(buf, 1, size_t(n), iso_); isoBytes_ += uint64_t(n); }
+        }
         feedTs(reinterpret_cast<const uint8_t*>(buf), size_t(n));
     }
     connected_ = false;   // la dernière image reste affichée (gel) ; le compositeur l'indique

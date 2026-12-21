@@ -7,6 +7,7 @@
 
 #include <ws2tcpip.h>
 #include <iphlpapi.h>
+#include <wincrypt.h>
 
 #include <algorithm>
 #include <atomic>
@@ -34,6 +35,7 @@
 #include "gpu.h"
 #include "media.h"
 #include "mf_encoder.h"
+#include "live.h"
 #include "qr.h"
 #include "sources.h"
 #include "ui.h"
@@ -132,6 +134,36 @@ struct Scene { std::wstring name, source; bool title = false; };   // un plan no
 enum Trans { kCut, kFade, kWipe, kSlide, kZoom, kStinger, kTransCount };
 const wchar_t* const kTransNames[kTransCount] = {L"CUT", L"FADE", L"WIPE", L"SLIDE", L"ZOOM", L"STINGER"};
 
+// Clé de diffusion : chiffrée pour ce compte Windows (DPAPI) avant d'être écrite dans le fichier du projet.
+std::string protectKey(const std::string& plain) {
+    if (plain.empty()) return {};
+    DATA_BLOB in{DWORD(plain.size()), reinterpret_cast<BYTE*>(const_cast<char*>(plain.data()))}, out{};
+    if (!CryptProtectData(&in, L"Zu", nullptr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &out)) return {};
+    std::string hex;
+    char b[3];
+    for (DWORD i = 0; i < out.cbData; ++i) { std::snprintf(b, 3, "%02X", out.pbData[i]); hex += b; }
+    LocalFree(out.pbData);
+    return hex;
+}
+std::string unprotectKey(const std::string& hex) {
+    if (hex.size() < 2) return {};
+    std::vector<BYTE> raw;
+    for (size_t i = 0; i + 1 < hex.size(); i += 2) raw.push_back(BYTE(std::strtoul(hex.substr(i, 2).c_str(), nullptr, 16)));
+    DATA_BLOB in{DWORD(raw.size()), raw.data()}, out{};
+    if (!CryptUnprotectData(&in, nullptr, nullptr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &out)) return {};
+    std::string s(reinterpret_cast<char*>(out.pbData), out.cbData);
+    LocalFree(out.pbData);
+    return s;
+}
+
+// Destination de diffusion du projet (maquette 08)
+struct Dest {
+    std::wstring name;   // « YouTube »
+    std::string url;     // rtmp(s)://… ou srt://…
+    std::string key;     // clé de diffusion (en clair en mémoire seulement) ou streamid SRT
+    bool on = true;
+};
+
 struct Settings {
     bool pro = false;
     std::wstring project = L"Ma production";
@@ -142,6 +174,8 @@ struct Settings {
     std::wstring audioFixed;         // nom de la source fixe
     std::vector<QuickTitle> titles;
     std::vector<Scene> scenes;
+    std::vector<Dest> dests;         // diffusion en direct
+    bool iso = true;                 // enregistrer aussi chaque caméra telle quelle (ISO)
     std::wstring opened;             // dernière ouverture "AAAA-MM-JJ HH:MM"
     int maxCams = 0;                 // caméras vues dans ce projet
     bool logoOnStart = false;        // logo affiché dès l'ouverture (« logo permanent »)
@@ -183,6 +217,14 @@ struct Settings {
             else if (k == "ouvert") opened = v;
             else if (k == "cameras") maxCams = _wtoi(v.c_str());
             else if (k == "logo_actif") logoOnStart = v == L"1";
+            else if (k == "iso") iso = v == L"1";
+            else if (k == "destination") {
+                std::vector<std::wstring> p;
+                std::wstringstream ss(v);
+                for (std::wstring x; std::getline(ss, x, L'|');) p.push_back(x);
+                p.resize(4);
+                dests.push_back(Dest{p[0], narrow(p[1]), unprotectKey(narrow(p[2])), p[3] != L"0"});
+            }
             else if (k == "titre") { auto s = split(v); titles.push_back({s[0], s.size() > 1 ? s[1] : L""}); }
             else if (k == "scene") { auto s = split(v); scenes.push_back({s[0], s.size() > 1 ? s[1] : L"", s.size() > 2 && s[2] == L"1"}); }
         }
@@ -204,7 +246,9 @@ struct Settings {
           << "son_source=" << narrow(audioFixed) << "\n"
           << "ouvert=" << narrow(opened) << "\n"
           << "cameras=" << maxCams << "\n"
-          << "logo_actif=" << (logoOnStart ? 1 : 0) << "\n";
+          << "logo_actif=" << (logoOnStart ? 1 : 0) << "\n"
+          << "iso=" << (iso ? 1 : 0) << "\n";
+        for (auto& d : dests) f << "destination=" << narrow(d.name) << "|" << d.url << "|" << protectKey(d.key) << "|" << (d.on ? 1 : 0) << "\n";
         for (auto& t : titles) f << "titre=" << narrow(t.name) << "|" << narrow(t.role) << "\n";
         for (auto& s : scenes) f << "scene=" << narrow(s.name) << "|" << narrow(s.source) << "|" << (s.title ? 1 : 0) << "\n";
     }
@@ -434,50 +478,87 @@ std::wstring pickFile(HWND owner, const wchar_t* filter, const wchar_t* title) {
 
 // ---------------------------------------------------------------- enregistrement
 
+// Compression partagée (maquette 08) : un seul encodeur H.264 matériel pour l'enregistrement PROGRAM
+// et toutes les destinations du direct. Il tourne tant que l'un des deux est actif.
 struct Recorder {
     std::unique_ptr<MfH264Encoder> enc;
-    std::unique_ptr<TsMuxer> mux;
-    std::mutex muxMu;           // vidéo écrite par le fil de l'encodeur, audio par le fil principal
-    int64_t audioOffset = 0;    // PTS caméra -> PTS enregistrement, fixé au passage à l'antenne
+    std::unique_ptr<TsMuxer> mux;          // fichier PROGRAM, pendant l'enregistrement seulement
+    std::mutex muxMu;                      // vidéo écrite par le fil de l'encodeur, audio par le fil principal
+    std::vector<LiveDestination*> outs;    // destinations du direct alimentées (sous muxMu)
+    int64_t audioOffset = 0;               // PTS caméra -> PTS de sortie, fixé au passage à l'antenne
     int audioCam = -1;
     int64_t lastAudioPts = -1;
     std::ofstream file;
     std::string path;
     int64_t frames = 0;
+    bool recording = false;
+    bool recWaitKey = false;               // encodeur déjà lancé (direct) : le fichier commence à la prochaine image clé
     std::chrono::steady_clock::time_point started;
+    std::string encName;
 
-    bool active() const { return bool(enc); }
+    bool active() const { return recording; }     // enregistrement en cours
+    bool encoding() const { return bool(enc); }   // compression en cours (enregistrement ou direct)
 
-    bool start(GpuContext& gpu, const Options& o, const std::string& dir) {
-        CreateDirectoryW(widen(dir).c_str(), nullptr);
-        path = dir + "\\Zu_" + stamp() + ".ts";
-        file.open(widen(path), std::ios::binary);
-        if (!file) { std::fprintf(stderr, "[rec] impossible de créer %s\n", path.c_str()); return false; }
-        mux = std::make_unique<TsMuxer>([this](const uint8_t* p, size_t n) { file.write(reinterpret_cast<const char*>(p), std::streamsize(n)); }, true);
+    bool ensureEncoder(GpuContext& gpu, const Options& o) {
+        if (enc) return true;
         enc = std::make_unique<MfH264Encoder>();
-        if (!enc->init(gpu, W, H, kFps, o.bitrate, o.encoder,
-                       [this](const uint8_t* au, size_t n, int64_t pts, bool key) { std::lock_guard<std::mutex> lk(muxMu); mux->writeVideo(au, n, pts, key); })) {
+        if (!enc->init(gpu, W, H, kFps, o.bitrate, o.encoder, [this](const uint8_t* au, size_t n, int64_t pts, bool key) {
+                std::lock_guard<std::mutex> lk(muxMu);
+                if (mux && (!recWaitKey || key)) { recWaitKey = false; mux->writeVideo(au, n, pts, key); }
+                for (auto* d : outs) d->video(au, n, pts, key);
+            })) {
             enc.reset();
-            mux.reset();
-            file.close();
             return false;
         }
+        encName = enc->name();
+        frames = 0;
         audioCam = -1;
         lastAudioPts = -1;
-        frames = 0;
+        std::printf("[sortie] compression démarrée (%s, %d kb/s)\n", encName.c_str(), o.bitrate / 1000);
+        return true;
+    }
+    void stopEncoderIfIdle() {
+        bool idle;
+        {
+            std::lock_guard<std::mutex> lk(muxMu);
+            idle = !recording && outs.empty();
+        }
+        if (idle && enc) {
+            enc->stop();
+            enc.reset();
+            std::printf("[sortie] compression arrêtée\n");
+        }
+    }
+
+    // name : début du nom de fichier (« Culte-dimanche_20261221-093000 »)
+    bool start(GpuContext& gpu, const Options& o, const std::string& dir, const std::string& name) {
+        if (recording) return true;
+        const bool already = bool(enc);
+        if (!ensureEncoder(gpu, o)) return false;
+        CreateDirectoryW(widen(dir).c_str(), nullptr);
+        const std::string p = dir + "\\" + name + "_PGM.ts";
+        std::lock_guard<std::mutex> lk(muxMu);
+        file.open(widen(p), std::ios::binary);
+        if (!file) { std::fprintf(stderr, "[rec] impossible de créer %s\n", p.c_str()); return false; }
+        path = p;
+        mux = std::make_unique<TsMuxer>([this](const uint8_t* d, size_t n) { file.write(reinterpret_cast<const char*>(d), std::streamsize(n)); }, true);
+        recording = true;
+        recWaitKey = already;
         started = std::chrono::steady_clock::now();
-        std::printf("[rec] début -> %s (%s)\n", path.c_str(), enc->name().c_str());
+        std::printf("[rec] début -> %s\n", path.c_str());
         return true;
     }
 
     void stop() {
-        if (!enc) return;
-        enc->stop();
-        std::printf("[rec] fin : %llu images, %.1f Mo -> %s\n", static_cast<unsigned long long>(enc->framesOut()),
-                    double(enc->bytesOut()) / 1e6, path.c_str());
-        enc.reset();
-        mux.reset();
-        file.close();
+        if (!recording) return;
+        {
+            std::lock_guard<std::mutex> lk(muxMu);
+            mux.reset();
+            file.close();
+            recording = false;
+        }
+        std::printf("[rec] fin -> %s\n", path.c_str());
+        stopEncoderIfIdle();
     }
 };
 
@@ -613,7 +694,7 @@ HWND createWindow() {
     RegisterClassW(&wc);
     RECT r{0, 0, W * 2 / 3, H * 2 / 3};
     AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
-    return CreateWindowExW(WS_EX_ACCEPTFILES, L"ZuRegie", L"Zu Régie v0.3.2", WS_OVERLAPPEDWINDOW | WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT,
+    return CreateWindowExW(WS_EX_ACCEPTFILES, L"ZuRegie", L"Zu Régie v0.3.3", WS_OVERLAPPEDWINDOW | WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT,
                            r.right - r.left, r.bottom - r.top, nullptr, nullptr, wc.hInstance, nullptr);
 }
 
@@ -1012,6 +1093,40 @@ const int kHeights[3] = {0, 1080, 720};
 const int kRates[6] = {4000, 6000, 8000, 10000, 12000, 16000};
 const int kFreezes[4] = {250, 500, 1000, 2000};
 
+// --- écran Sorties : diffusion & enregistrement (maquette 08)
+const RECT kOLeft{12, 84, 1040, 1068};
+const RECT kODirect{846, 104, 932, 146}, kORelay{934, 104, 1022, 146};
+const RECT kOProfile{30, 162, 1022, 246};
+RECT destCard(int i) { return RECT{30, 258 + i * 216, 1022, 462 + i * 216}; }
+RECT destCheck(int i) { const RECT r = destCard(i); return RECT{r.left + 18, r.top + 20, r.left + 50, r.top + 52}; }
+RECT destMain(int i) { const RECT r = destCard(i); return RECT{r.right - 136, r.top + 14, r.right - 18, r.top + 56}; }
+RECT destForce(int i) { const RECT r = destCard(i); return RECT{r.right - 254, r.top + 14, r.right - 148, r.top + 56}; }
+RECT destUrl(int i) { const RECT r = destCard(i); return RECT{r.left + 18, r.top + 92, r.left + 560, r.top + 134}; }
+RECT destKey(int i) { const RECT r = destCard(i); return RECT{r.left + 574, r.top + 92, r.right - 146, r.top + 134}; }
+RECT destReplace(int i) { const RECT r = destCard(i); return RECT{r.right - 136, r.top + 92, r.right - 18, r.top + 134}; }
+const RECT kOAll{30, 984, 1022, 1050};
+const RECT kORec{1052, 84, 1908, 432};
+const RECT kORecBtn{1680, 100, 1890, 146};
+RECT recCard(int i) { return RECT{1070 + i * 278, 176, 1334 + i * 278, 300}; }
+const RECT kOHist{1052, 444, 1908, 772};
+const RECT kOOpen{1660, 456, 1890, 498};
+RECT histRow(int i) { return RECT{1066, 508 + i * 42, 1894, 548 + i * 42}; }
+const RECT kOMon{1052, 784, 1908, 1068};
+const RECT kOScreen{1700, 820, 1890, 864}, kOMonitor{1700, 904, 1890, 948};
+
+struct HistItem { std::wstring name, path; uint64_t size = 0; FILETIME when{}; };
+
+std::wstring clipboardText() {
+    std::wstring s;
+    if (!OpenClipboard(nullptr)) return s;
+    if (HANDLE h = GetClipboardData(CF_UNICODETEXT)) {
+        if (auto* p = static_cast<const wchar_t*>(GlobalLock(h))) { s = p; GlobalUnlock(h); }
+    }
+    CloseClipboard();
+    s.erase(std::remove_if(s.begin(), s.end(), [](wchar_t c) { return c == L'\r' || c == L'\n' || c == L'\t'; }), s.end());
+    return s;
+}
+
 struct PendView { std::string key, ip, caps, stat; std::wstring model, cam; int count = 0; };
 
 double cpuPercent() {   // charge du processeur depuis l'appel précédent
@@ -1067,7 +1182,7 @@ int main(int argc, char** argv) {
 
     GpuContext gpu;
     if (!gpu.init(opt.adapter)) return fatal(L"Aucun GPU Direct3D 11 avec décodage vidéo.");
-    std::printf("Zu Régie v0.3.2 — GPU : %s\n", gpu.adapterName.c_str());
+    std::printf("Zu Régie v0.3.3 — GPU : %s\n", gpu.adapterName.c_str());
     Compositor comp;
     if (!comp.init(gpu, W, H)) return fatal(L"Initialisation du compositeur impossible.");
     auto uiTex = comp.createBgra(), mixA = comp.createBgra(), mixB = comp.createBgra(), titleTex = comp.createBgra(),
@@ -1281,11 +1396,115 @@ int main(int argc, char** argv) {
         std::swap(pgm, pvw);
         if (pendingTitle >= 0) { setTitle(pendingTitle == 1); pendingTitle = -1; }
     };
-    auto toggleRec = [&] {
-        if (rec.active()) rec.stop();
-        else if (!rec.start(gpu, opt, opt.outDir)) say(L"Enregistrement impossible");
-        else writeSession(sessionFile, cfg, rec.path, cfg.maxCams);
+    // Nom automatique : {projet}_{AAAAMMJJ-HHMMSS}, puis _PGM.ts ou _ISO-CAMx.ts
+    std::string isoBase;
+    auto recName = [&] {
+        std::string p;
+        for (wchar_t c : cfg.project) p += iswalnum(c) ? narrow(std::wstring(1, c)) : (c == L' ' || c == L'-' || c == L'_') ? "-" : "";
+        if (p.empty()) p = "Zu";
+        SYSTEMTIME st;
+        GetLocalTime(&st);
+        char b[32];
+        std::snprintf(b, sizeof b, "_%04u%02u%02u-%02u%02u%02u", st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
+        return p + b;
     };
+    auto stopIsos = [&] {
+        std::lock_guard<std::mutex> lk(reg.mu);
+        for (auto& s : reg.owned) s->stopIso();
+        isoBase.clear();
+    };
+    auto ensureIsos = [&] {   // chaque caméra connectée a son fichier ISO pendant l'enregistrement
+        if (isoBase.empty()) return;
+        std::lock_guard<std::mutex> lk(reg.mu);
+        for (auto& c : reg.cams)
+            if (!c.media && c.main && c.main->isConnected() && !c.main->isoOn()) c.main->startIso(widen(isoBase + "_ISO-" + narrow(c.name) + ".ts"));
+    };
+    auto toggleRec = [&] {
+        if (rec.active()) { rec.stop(); stopIsos(); return; }
+        const std::string name = recName();
+        if (!rec.start(gpu, opt, opt.outDir, name)) { say(L"Enregistrement impossible"); return; }
+        writeSession(sessionFile, cfg, rec.path, cfg.maxCams);
+        if (cfg.iso) { isoBase = opt.outDir + "\\" + name; ensureIsos(); }
+    };
+    // ------------------------------------------------ diffusion en direct (maquette 08)
+    std::vector<std::unique_ptr<LiveDestination>> live;   // même ordre que cfg.dests
+    std::vector<LiveStatus> liveSt;
+    std::vector<std::vector<float>> liveHist;             // débit des 12 dernières secondes
+    auto liveStarted = std::chrono::steady_clock::now();
+    auto liveCount = [&] { int k = 0; for (auto& l : live) k += l ? 1 : 0; return k; };
+    auto ensureDests = [&] {
+        if (cfg.dests.empty()) {
+            cfg.dests.push_back(Dest{L"YouTube", "rtmp://a.rtmp.youtube.com/live2", "", true});
+            cfg.dests.push_back(Dest{L"Facebook", "rtmps://live-api-s.facebook.com:443/rtmp/", "", true});
+            cfg.dests.push_back(Dest{L"Serveur privé", "srt://", "", false});
+        }
+        live.resize(std::max(live.size(), cfg.dests.size()));
+        liveSt.resize(live.size());
+        liveHist.resize(live.size());
+    };
+    auto startDest = [&](size_t i) -> bool {
+        ensureDests();
+        if (i >= cfg.dests.size() || live[i]) return false;
+        const Dest& d = cfg.dests[i];
+        const bool srt = d.url.rfind("srt://", 0) == 0;
+        if (d.url.size() < 9) { say(d.name + L" : indiquez l'adresse du serveur"); return false; }
+        if (!srt && d.key.empty()) { say(d.name + L" : collez la clé de diffusion (Ctrl+V)"); return false; }
+        if (!rec.ensureEncoder(gpu, opt)) { say(L"Compression H.264 impossible"); return false; }
+        if (!liveCount()) liveStarted = std::chrono::steady_clock::now();
+        live[i] = std::make_unique<LiveDestination>(d.url, d.key);
+        live[i]->start();
+        liveHist[i].clear();
+        {
+            std::lock_guard<std::mutex> lk(rec.muxMu);
+            rec.outs.push_back(live[i].get());
+        }
+        std::printf("[direct] départ vers %s (%s)\n", narrow(d.name).c_str(), d.url.c_str());
+        return true;
+    };
+    auto stopDest = [&](size_t i) {
+        if (i >= live.size() || !live[i]) return;
+        {
+            std::lock_guard<std::mutex> lk(rec.muxMu);
+            rec.outs.erase(std::remove(rec.outs.begin(), rec.outs.end(), live[i].get()), rec.outs.end());
+        }
+        live[i]->stop();
+        live[i].reset();
+        liveSt[i] = LiveStatus{};
+        rec.stopEncoderIfIdle();
+    };
+    auto startLive = [&] {
+        ensureDests();
+        int k = 0;
+        for (size_t i = 0; i < cfg.dests.size(); ++i) if (cfg.dests[i].on && !live[i] && startDest(i)) ++k;
+        if (k) say(L"Direct lancé vers " + std::to_wstring(k) + (k > 1 ? L" destinations" : L" destination"));
+    };
+    auto stopLive = [&] {
+        for (size_t i = 0; i < live.size(); ++i) stopDest(i);
+        say(L"Direct arrêté");
+    };
+    std::vector<HistItem> history;
+    std::wstring recoveredRec = lastSession.recPath;   // fichier d'une production interrompue
+    uint64_t diskFree = 0, diskTotal = 0;
+    auto scanHistory = [&] {
+        history.clear();
+        WIN32_FIND_DATAW fd;
+        HANDLE h = FindFirstFileW(widen(opt.outDir + "\\*.ts").c_str(), &fd);
+        if (h != INVALID_HANDLE_VALUE) {
+            do {
+                HistItem it;
+                it.name = fd.cFileName;
+                it.path = widen(opt.outDir) + L"\\" + fd.cFileName;
+                it.size = (uint64_t(fd.nFileSizeHigh) << 32) | fd.nFileSizeLow;
+                it.when = fd.ftLastWriteTime;
+                history.push_back(it);
+            } while (FindNextFileW(h, &fd));
+            FindClose(h);
+        }
+        std::sort(history.begin(), history.end(), [](const HistItem& a, const HistItem& b) { return CompareFileTime(&a.when, &b.when) > 0; });
+        ULARGE_INTEGER fr{}, tot{};
+        if (GetDiskFreeSpaceExW(widen(opt.outDir).c_str(), &fr, &tot, nullptr)) { diskFree = fr.QuadPart; diskTotal = tot.QuadPart; }
+    };
+
     auto addMediaDialog = [&] {
         const std::wstring f = pickFile(hwnd, L"Médias (vidéos, images)\0*.mp4;*.mov;*.mkv;*.ts;*.m4v;*.avi;*.wmv;*.png;*.jpg;*.jpeg;*.bmp;*.gif\0Tous les fichiers\0*.*\0",
                                         L"Ajouter un média");
@@ -1298,7 +1517,6 @@ int main(int argc, char** argv) {
         if (loadPicture(gpu, f, p)) { logo = p; cfg.logoPath = f; cfg.save(); logoOn = true; }
         else say(L"Logo illisible");
     };
-    auto liveSoon = [&] { say(L"Diffusion YouTube / Facebook / SRT : arrive dans la prochaine version (v0.4)"); };
     // Texte en cours de saisie : 1 nom, 2 fonction, 3 projet, 4 texte du logo, 10+2i / 11+2i titres rapides
     auto focusText = [&]() -> std::wstring* {
         if (focus == 1) return &cfg.titleName;
@@ -1353,6 +1571,7 @@ int main(int argc, char** argv) {
     // ------------------------------------------------ projets et accueil
     bool home = true, showAll = false;
     bool srcView = false;                 // écran Sources affiché (le PROGRAM et l'enregistrement continuent)
+    bool outView = false;                 // écran Sorties (diffusion en direct, enregistrement)
     std::string srcSel, pendShownKey, selLoadedFor;
     std::wstring pendLabel, selLabel, qrFor;
     QrCode qr;
@@ -1450,6 +1669,18 @@ int main(int argc, char** argv) {
         if (now >= nextStats) {
             nextStats = now + std::chrono::seconds(1);
             cpu = cpuPercent();
+            for (size_t i = 0; i < live.size(); ++i) {   // diffusion : état et débit de chaque destination
+                if (!live[i]) continue;
+                const auto prev = liveSt[i].state;
+                liveSt[i] = live[i]->status();
+                liveHist[i].push_back(float(liveSt[i].mbps));
+                if (liveHist[i].size() > 12) liveHist[i].erase(liveHist[i].begin());
+                if (prev != liveSt[i].state && i < cfg.dests.size()) {
+                    if (liveSt[i].state == LiveStatus::Live) say(cfg.dests[i].name + L" : en direct");
+                    else if (prev == LiveStatus::Live) say(cfg.dests[i].name + L" : coupée, reconnexion automatique");
+                }
+            }
+            ensureIsos();
             if (++stageFrames % 5 == 0) {
                 std::printf("[profil] ms/image : program %.1f · audio %.1f · décor %.1f ms × %d · vidéos+étiquettes %.1f · affichage %.1f · retards %lld\n",
                             stageMs[4] / 150, stageMs[5] / 150, chromeCount ? stageMs[6] / chromeCount : 0.0, chromeCount, stageMs[8] / 150, stageMs[7] / 150, static_cast<long long>(lateFrames));
@@ -1719,7 +1950,7 @@ int main(int argc, char** argv) {
                 ui.text(L"ZU", rf(38, 0, 120, 84), Font::Title, colors::text);
                 ui.text(L"Régie vidéo multicaméra", rf(124, 0, 700, 84), Font::Body, colors::dim);
                 if (std::chrono::steady_clock::now() < statusUntil) ui.text(status, rf(620, 0, 1240, 84), Font::Small, amber, Align::Center);
-                ui.text(L"v0.3.2 · " + hw.windows + L" · " + hw.host, rf(1100, 0, 1680, 84), Font::Mono, colors::dim, Align::Right);
+                ui.text(L"v0.3.3 · " + hw.windows + L" · " + hw.host, rf(1100, 0, 1680, 84), Font::Mono, colors::dim, Align::Right);
                 button(kHFr, L"FR", btn, colors::text);
                 button(kHGear, L"⚙", btn, colors::text, Font::Large);
                 ui.fill(rf(0, 84, W, 85), line);
@@ -1880,6 +2111,68 @@ int main(int argc, char** argv) {
         };
         if (!gEvents.empty()) chromeDirty = true;
         for (const Ev& e : std::exchange(gEvents, {})) {
+            if (outView) {   // ------------------------------------------------ écran Sorties
+                if (e.type == Ev::Drop) continue;
+                if (e.type == Ev::Char) {
+                    if (focus < 70 || focus >= 70 + 2 * int(cfg.dests.size())) continue;
+                    Dest& d = cfg.dests[size_t(focus - 70) / 2];
+                    const bool isKey = (focus - 70) % 2 == 1;
+                    std::string s = isKey ? d.key : d.url;
+                    if (e.code == 8) { if (!s.empty()) s.pop_back(); }
+                    else if (e.code == 22) s += narrow(clipboardText());   // Ctrl+V
+                    else if (e.code == 13 || e.code == 27 || e.code == 9) { focus = 0; cfg.save(); continue; }
+                    else if (e.code >= 32 && e.code < 127 && s.size() < 300) s.push_back(char(e.code));
+                    else continue;
+                    (isKey ? d.key : d.url) = s;
+                    cfg.save();
+                    continue;
+                }
+                if (e.type == Ev::Key) {
+                    if (!focus && e.code == VK_ESCAPE) { outView = false; chromeDirty = true; }
+                    else if (!focus && e.code == 'R' && e.ctrl) toggleRec();
+                    continue;
+                }
+                if (e.type != Ev::Down) continue;
+                const int x = e.x, y = e.y;
+                if (focus) cfg.save();
+                focus = 0;
+                if (inside(kSBack, x, y)) { outView = false; chromeDirty = true; continue; }
+                bool done = false;
+                for (size_t i = 0; i < cfg.dests.size() && i < 3 && !done; ++i) {
+                    const int k = int(i);
+                    if (inside(destCheck(k), x, y)) { cfg.dests[i].on = !cfg.dests[i].on; cfg.save(); done = true; }
+                    else if (inside(destMain(k), x, y)) { if (live[i]) stopDest(i); else startDest(i); done = true; }
+                    else if (live[i] && liveSt[i].state == LiveStatus::Waiting && inside(destForce(k), x, y)) { live[i]->retryNow(); done = true; }
+                    else if (inside(destUrl(k), x, y)) { focus = 70 + 2 * k; done = true; }
+                    else if (inside(destKey(k), x, y)) { focus = 71 + 2 * k; done = true; }
+                    else if (inside(destReplace(k), x, y)) {
+                        cfg.dests[i].key = narrow(clipboardText());   // « Remplacer » : prend la clé copiée
+                        if (cfg.dests[i].key.empty()) focus = 71 + 2 * k;
+                        else say(cfg.dests[i].name + L" : clé remplacée par celle du presse-papiers");
+                        cfg.save();
+                        done = true;
+                    }
+                    if (done && live[i] && (focus == 70 + 2 * k || focus == 71 + 2 * k)) say(L"Modification prise en compte au prochain départ de " + cfg.dests[i].name);
+                }
+                if (done) continue;
+                if (inside(kOAll, x, y)) { if (liveCount()) stopLive(); else startLive(); }
+                else if (inside(kORecBtn, x, y)) toggleRec();
+                else if (inside(recCard(1), x, y)) {
+                    if (rec.active()) say(L"ISO : modifiable entre deux enregistrements");
+                    else { cfg.iso = !cfg.iso; cfg.save(); }
+                }
+                else if (inside(recCard(2), x, y)) say(L"Clean feed (sans logo ni titres) : prochaine version");
+                else if (inside(kORelay, x, y)) say(L"Relais (serveur intermédiaire qui redistribue) : prochaine version");
+                else if (inside(kOOpen, x, y)) ShellExecuteW(nullptr, L"open", widen(opt.outDir).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+                else if (inside(kOScreen, x, y)) say(GetSystemMetrics(SM_CMONITORS) > 1 ? L"Sortie plein écran : activez-la avec F11 (prochaine version)" : L"Aucun 2e écran détecté : branchez un projecteur ou un écran");
+                else if (inside(kOMonitor, x, y)) say(L"Flux moniteur : arrive avec le mode MONITOR");
+                else {
+                    for (size_t r = 0; r < history.size() && r < 6; ++r)
+                        if (inside(histRow(int(r)), x, y))
+                            ShellExecuteW(nullptr, L"open", L"explorer.exe", (L"/select,\"" + history[r].path + L"\"").c_str(), nullptr, SW_SHOWNORMAL);
+                }
+                continue;
+            }
             if (srcView) {   // ------------------------------------------------ écran Sources
                 if (e.type == Ev::Drop) { if (!addMediaFile(gpu, reg, e.file)) say(L"Média illisible"); continue; }
                 if (e.type == Ev::Char) {
@@ -1999,6 +2292,7 @@ int main(int argc, char** argv) {
                 if (prevFocus) cfg.save();
                 if (inside(kHomeBtn, x, y)) { goHome(); if (home) break; continue; }
                 if (inside(kSrcBtn, x, y)) { srcView = true; focus = 0; chromeDirty = true; continue; }
+                if (cfg.pro && inside(RECT{1432, 12, 1564, 48}, x, y)) { outView = true; focus = 0; chromeDirty = true; scanHistory(); continue; }
                 if (inside(kModeSimple, x, y)) { cfg.pro = false; cfg.save(); continue; }
                 if (inside(kModePro, x, y)) { cfg.pro = true; cfg.save(); continue; }
                 if (inside(kProject, x, y)) { focus = 3; continue; }
@@ -2026,7 +2320,7 @@ int main(int argc, char** argv) {
                 if (hit) continue;
                 if (!proMode) {
                     if (inside(kSRec, x, y)) toggleRec();
-                    else if (inside(kSLive, x, y)) liveSoon();
+                    else if (inside(kSLive, x, y)) { outView = true; srcView = false; focus = 0; chromeDirty = true; scanHistory(); }
                     else if (inside(kSLogo, x, y)) { if (logo.texture || !cfg.logoText.empty()) logoOn = !logoOn; else pickLogo(); }
                     else if (inside(kSLogoPick, x, y)) pickLogo();
                     else if (inside(kSTitle, x, y)) setTitle(!titleOn);
@@ -2246,7 +2540,7 @@ int main(int argc, char** argv) {
             quad.draw(titleTex.Get(), comp.program(), RECT{0, 0, wx, H}, titleA, 0, 0, e, 1);
         }
         if (ftbA > 0) quad.draw(blackTex.Get(), comp.program(), RECT{0, 0, W, H}, ftbA);
-        if (rec.active()) {
+        if (rec.encoding()) {
             ID3D11Texture2D* target = nv12Ring[size_t(ringPos)].Get();
             ringPos = (ringPos + 1) % int(nv12Ring.size());
             comp.toNv12(comp.program(), target);
@@ -2277,14 +2571,15 @@ int main(int argc, char** argv) {
                 if (!(muted && i == audioIdx && soloIdx < 0))
                     for (auto& a : packets) monitor.push(a.adts.data(), a.adts.size());
             }
-            if (i != audioIdx || muted || !rec.active() || !pgmFrames[size_t(i)]) continue;
+            if (i != audioIdx || muted || !rec.encoding() || !pgmFrames[size_t(i)]) continue;
             const int64_t off = (rec.frames - 1) * 90000 / kFps - pgmFrames[size_t(i)]->pts90k;
             if (rec.audioCam != i || std::llabs(off - rec.audioOffset) > 45000) { rec.audioOffset = off; rec.audioCam = i; }
             std::lock_guard<std::mutex> lk(rec.muxMu);
             for (auto& a : packets) {
                 const int64_t pts = a.pts90k + rec.audioOffset;
                 if (pts < 0 || pts <= rec.lastAudioPts) continue;
-                rec.mux->writeAudio(a.adts.data(), a.adts.size(), pts);
+                if (rec.mux && !rec.recWaitKey) rec.mux->writeAudio(a.adts.data(), a.adts.size(), pts);
+                for (auto* d : rec.outs) d->audio(a.adts.data(), a.adts.size(), pts);
                 rec.lastAudioPts = pts;
             }
         }
@@ -2292,6 +2587,209 @@ int main(int argc, char** argv) {
 
         mark(5);
         gStage = 6;
+        if (outView) {   // ================================================ SORTIES : DIFFUSION & ENREGISTREMENT (maquette 08)
+            ensureDests();
+            if (gFrameNo % 90 == 1 || history.empty()) scanHistory();
+            if (chromeDirty || gFrameNo % 10 == 0 || focus) {
+                chromeDirty = false;
+                ui.begin();
+                ui.clear(Color{0.035f, 0.04f, 0.05f, 1.f});
+                ui.fill(rf(0, 0, W, 76), Color{0.055f, 0.06f, 0.07f});
+                ui.fill(rf(0, 75, W, 76), line);
+                button(kSBack, L"← Régie", btn, colors::text);
+                ui.text(L"Sorties", rf(168, 0, 400, 76), Font::Normal, colors::text);
+                if (std::chrono::steady_clock::now() < statusUntil) ui.text(status, rf(420, 0, 1120, 76), Font::Small, amber, Align::Center);
+                ui.text(L"Une seule compression partagée · la panne d'une destination n'arrête ni les autres ni l'enregistrement", rf(1000, 0, 1900, 76), Font::Small, colors::dim, Align::Right);
+
+                // ---- diffusion en direct
+                card(kOLeft);
+                label(L"DIFFUSION EN DIRECT", 30, 96);
+                int enabled = 0, onAir = 0;
+                for (size_t i = 0; i < cfg.dests.size(); ++i) {
+                    enabled += cfg.dests[i].on ? 1 : 0;
+                    onAir += live[i] && liveSt[i].state == LiveStatus::Live ? 1 : 0;
+                }
+                ui.text(liveCount() ? std::to_wstring(onAir) + L" destination" + (onAir > 1 ? L"s" : L"") + L" sur " + std::to_wstring(liveCount()) + L" en direct"
+                                    : L"Hors direct · " + std::to_wstring(enabled) + L" destination" + (enabled > 1 ? L"s" : L"") + L" cochée" + (enabled > 1 ? L"s" : L""),
+                        rf(30, 116, 840, 158), Font::Large, colors::text);
+                ui.fill(rf(844, 102, 1024, 148), Color{0.04f, 0.045f, 0.055f}, 9);
+                ui.fill(rf(kODirect), blue, 7);
+                ui.text(L"Direct", rf(kODirect), Font::Button, colors::text, Align::Center);
+                ui.text(L"Relais", rf(kORelay), Font::Button, colors::dim, Align::Center);
+                ui.fill(rf(kOProfile), Color{0.045f, 0.05f, 0.06f}, 10);
+                ui.frame(rf(kOProfile), line, 1.5f, 10);
+                label(L"PROFIL PARTAGÉ", 46, 174, 180);
+                std::wstring encN = widen(rec.encName.empty() ? narrow(hw.encoder) : rec.encName);
+                for (const wchar_t* cut : {L" H264 Encoder MFT", L" H.264 Encoder MFT", L" Encoder MFT", L"®", L"(R)", L" Video", L"Intel "})
+                    if (auto p = encN.find(cut); p != std::wstring::npos) encN.erase(p, wcslen(cut));
+                ui.text(wfmt(L"1080p30 · H.264 %ls · %d Mb/s CBR · GOP 1 s · AAC", encN.c_str(), opt.bitrate / 1000000), rf(214, 166, 1010, 204), Font::Mono, colors::text);
+                const int dn = std::max(1, liveCount() ? liveCount() : enabled);
+                ui.text(wfmt(L"Montant requis ≈ %.1f Mb/s pour %d destination%ls (+25 %% de marge) · l'enregistrement n'en consomme pas",
+                             double(opt.bitrate) / 1e6 * dn * 1.25 + 0.2, dn, dn > 1 ? L"s" : L""),
+                        rf(46, 206, 1010, 240), Font::Body, green);
+                for (size_t i = 0; i < cfg.dests.size() && i < 3; ++i) {
+                    const int k = int(i);
+                    const Dest& d = cfg.dests[i];
+                    const RECT r = destCard(k);
+                    const LiveStatus& s = liveSt[i];
+                    const bool srt = d.url.rfind("srt://", 0) == 0;
+                    const bool waiting = live[i] && (s.state == LiveStatus::Waiting || s.state == LiveStatus::Error);
+                    const bool onair = live[i] && s.state == LiveStatus::Live;
+                    ui.fill(rf(r), Color{0.075f, 0.08f, 0.095f}, 12);
+                    ui.frame(rf(r), onair ? Color{0.45f, 0.13f, 0.13f} : waiting ? Color{0.55f, 0.38f, 0.08f} : line, 2, 12);
+                    const RECT cb = destCheck(k);
+                    ui.fill(rf(cb), d.on ? blue : ui_colors::field, 6);
+                    ui.frame(rf(cb), d.on ? blue : line, 1.5f, 6);
+                    if (d.on) ui.text(L"✓", rf(cb), Font::Button, colors::text, Align::Center);
+                    const float nx = float(r.left) + 64;
+                    ui.text(d.name, rf(nx, float(r.top) + 12, nx + 320, float(r.top) + 58), Font::Large, colors::text);
+                    float bx = nx + ui.measure(d.name, Font::Large) + 14;
+                    if (srt) { ui.text(L"SRT", rf(bx, float(r.top) + 12, bx + 50, float(r.top) + 58), Font::Mono, colors::dim); bx += 54; }
+                    std::wstring badgeTxt;
+                    Color bc = btn, bt = colors::text;
+                    if (onair) { badgeTxt = L"EN DIRECT " + hms(int64_t(s.liveSeconds)); bc = red; }
+                    else if (waiting) { badgeTxt = wfmt(L"RECONNEXION %d · dans %d s", s.retries, s.retryInS); bc = amber; bt = Color{0.12f, 0.08f, 0.02f}; }
+                    else if (live[i]) { badgeTxt = L"CONNEXION…"; bc = blue; }
+                    else if (!d.on) { badgeTxt = L"DÉCOCHÉE"; bt = colors::dim; }
+                    else if (!srt && d.key.empty()) { badgeTxt = L"CLÉ MANQUANTE"; bt = amber; }
+                    else { badgeTxt = L"PRÊTE"; bt = colors::dim; }
+                    const float bw = ui.measure(badgeTxt, Font::Button) + 24;
+                    ui.fill(rf(bx, float(r.top) + 18, bx + bw, float(r.top) + 52), bc, 6);
+                    ui.text(badgeTxt, rf(bx, float(r.top) + 18, bx + bw, float(r.top) + 52), Font::Button, bt, Align::Center);
+                    button(destMain(k), live[i] ? L"Arrêter" : L"Démarrer", btn, colors::text);
+                    if (waiting) button(destForce(k), L"Forcer", btn, colors::text);
+                    ui.text(srt ? L"Adresse SRT (srt://hôte:port?latency=500)" : L"Serveur", rf(float(r.left) + 18, float(r.top) + 62, float(r.left) + 560, float(r.top) + 90), Font::Small, colors::dim);
+                    ui.text(srt ? L"Streamid (facultatif)" : L"Clé de diffusion", rf(float(r.left) + 574, float(r.top) + 62, float(r.right) - 146, float(r.top) + 90), Font::Small, colors::dim);
+                    field(destUrl(k), widen(d.url), focus == 70 + 2 * k, Font::Mono);
+                    const std::wstring keyShown = srt ? widen(d.key) : std::wstring(std::min<size_t>(d.key.size(), 18), L'•');
+                    field(destKey(k), keyShown, focus == 71 + 2 * k, Font::Mono);
+                    if (d.key.empty() && focus != 71 + 2 * k)
+                        ui.text(srt ? L"aucun" : L"collez la clé (Ctrl+V)", rf(float(destKey(k).left) + 14, float(destKey(k).top), float(destKey(k).right), float(destKey(k).bottom)), Font::Body, colors::dim);
+                    button(destReplace(k), L"Remplacer", btn, colors::text);
+                    const float sy = float(r.top) + 144;
+                    if (waiting && !s.message.empty()) {
+                        ui.text(widen(s.message) + L". Les autres destinations et l'enregistrement continuent.", rf(float(r.left) + 18, sy, float(r.right) - 18, sy + 28), Font::Small, amber);
+                        ui.text(wfmt(L"0,00 Mb/s   coupée depuis %ls", hms(int64_t(s.downSeconds)).c_str()), rf(float(r.left) + 18, sy + 28, float(r.left) + 520, sy + 54), Font::Mono, colors::dim);
+                    } else if (live[i]) {
+                        std::wstring line1 = wfmt(L"%.2f Mb/s   ", s.mbps);
+                        if (srt) line1 += s.rttMs >= 0 ? wfmt(L"RTT %.0f ms · ", s.rttMs) + wfmt(L"%.1f %% retransmis", std::max(0.0, s.retransPct)) : L"";
+                        else line1 += std::to_wstring(s.dropped) + (s.dropped > 1 ? L" images perdues" : L" image perdue") + wfmt(L" · file %.0f ms", s.queueMs);
+                        ui.text(line1, rf(float(r.left) + 18, sy + 6, float(r.left) + 520, sy + 50), Font::Mono, colors::text);
+                    } else {
+                        ui.text(d.url.rfind("rtmps://", 0) == 0 ? L"RTMPS : liaison chiffrée (TLS)" : srt ? L"SRT en appel : serveur privé, autre régie Zu, relais"
+                                                                                                         : L"RTMP : collez l'adresse et la clé de votre plateforme",
+                                rf(float(r.left) + 18, sy + 6, float(r.left) + 520, sy + 50), Font::Small, colors::dim);
+                    }
+                    // histogramme du débit (12 s)
+                    const float hx0 = float(r.left) + 530, hx1 = float(r.right) - 18, hy0 = sy + 8, hy1 = sy + 50;
+                    const auto& hist = liveHist[i];
+                    const float bwid = (hx1 - hx0) / 12.f;
+                    const float ref = float(opt.bitrate) / 1e6f * 1.3f;
+                    for (int b = 0; b < 12; ++b) {
+                        const size_t idx = hist.size() >= 12 ? hist.size() - 12 + size_t(b) : size_t(b);
+                        const float v = idx < hist.size() ? std::clamp(hist[idx] / ref, 0.f, 1.f) : 0.f;
+                        const float x0 = hx0 + float(b) * bwid + 2;
+                        if (v > 0.02f) ui.fill(rf(x0, hy1 - (hy1 - hy0) * v, x0 + bwid - 4, hy1), Color{0.22f, 0.29f, 0.42f}, 2);
+                        else ui.fill(rf(x0, hy1 - 3, x0 + bwid - 4, hy1), live[i] ? Color{0.45f, 0.32f, 0.08f} : line, 1);
+                    }
+                }
+                if (liveCount()) {
+                    ui.fill(rf(kOAll), Color{0.09f, 0.05f, 0.055f}, 12);
+                    ui.frame(rf(kOAll), red, 2.5f, 12);
+                    ui.text(L"ARRÊTER TOUT LE DIRECT  ·  " + hms(std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - liveStarted).count()),
+                            rf(kOAll), Font::Large, colors::text, Align::Center);
+                } else {
+                    ui.fill(rf(kOAll), blue, 12);
+                    ui.text(enabled ? L"DÉMARRER LE DIRECT (" + std::to_wstring(enabled) + (enabled > 1 ? L" destinations)" : L" destination)") : L"COCHEZ UNE DESTINATION",
+                            rf(kOAll), Font::Large, colors::text, Align::Center);
+                }
+
+                // ---- enregistrement local
+                card(kORec);
+                label(L"ENREGISTREMENT LOCAL", 1070, 96);
+                {
+                    wchar_t lp[MAX_PATH];
+                    std::wstring od = GetLongPathNameW(widen(opt.outDir).c_str(), lp, MAX_PATH) ? lp : widen(opt.outDir);
+                    if (od.size() > 34) od = L"…" + od.substr(od.size() - 33);
+                    ui.text(od + L"\\", rf(1070, 116, 1670, 160), Font::Large, colors::text);
+                }
+                const auto secsRec = rec.active() ? std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - rec.started).count() : 0;
+                if (rec.active()) pill(float(kORecBtn.left), float(kORecBtn.top), float(kORecBtn.right - kORecBtn.left), float(kORecBtn.bottom - kORecBtn.top), L"● REC " + hms(secsRec), redDeep, red, red);
+                else pill(float(kORecBtn.left), float(kORecBtn.top), float(kORecBtn.right - kORecBtn.left), float(kORecBtn.bottom - kORecBtn.top), L"● ENREGISTRER", btn, colors::text, line);
+                uint64_t pgmSize = 0, isoSize = 0;
+                int isoCams = 0;
+                for (auto& it : history) if (rec.active() && it.path == widen(rec.path)) pgmSize = it.size;
+                for (auto& c : cams) if (!c.media && c.main) { ++isoCams; isoSize += c.main->isoBytes(); }
+                struct RC { const wchar_t* t; std::wstring d, st; Color c; };
+                const RC rcs[3] = {
+                    {L"PROGRAM", wfmt(L"MPEG-TS · %d Mb/s · lisible même s'il est interrompu", opt.bitrate / 1000000),
+                     rec.active() ? wfmt(L"ACTIF · %.1f Go", double(pgmSize) / 1e9) : L"PRÊT", rec.active() ? red : colors::dim},
+                    {L"ISO", L"Flux de chaque caméra copié sans réencodage · TS",
+                     !cfg.iso ? L"DÉSACTIVÉ (cliquer)" : isoCams == 0 ? L"AUCUNE CAMÉRA" : rec.active() ? wfmt(L"ACTIF · %.1f Go", double(isoSize) / 1e9) : L"ACTIVÉ", cfg.iso && rec.active() ? red : colors::dim},
+                    {L"CLEAN FEED", L"Sans logo ni titres", L"À VENIR", colors::dim}};
+                for (int k = 0; k < 3; ++k) {
+                    const RECT r = recCard(k);
+                    ui.fill(rf(r), Color{0.075f, 0.08f, 0.095f}, 10);
+                    ui.frame(rf(r), (k == 0 && rec.active()) || (k == 1 && cfg.iso && rec.active()) ? Color{0.45f, 0.13f, 0.13f} : line, 1.5f, 10);
+                    ui.text(k == 1 ? std::wstring(L"ISO × ") + std::to_wstring(isoCams) : rcs[k].t, rf(float(r.left) + 16, float(r.top) + 8, float(r.right) - 10, float(r.top) + 40), Font::Normal, colors::text);
+                    ui.textBlock(rcs[k].d, rf(float(r.left) + 16, float(r.top) + 42, float(r.right) - 10, float(r.top) + 90), Font::Small, colors::dim);
+                    ui.text(rcs[k].st, rf(float(r.left) + 16, float(r.top) + 90, float(r.right) - 10, float(r.bottom) - 4), Font::Mono, rcs[k].c);
+                }
+                ui.text(L"Disque " + widen(opt.outDir).substr(0, 2), rf(1070, 312, 1180, 340), Font::Body, colors::dim);
+                ui.fill(rf(1180, 320, 1640, 332), Color{0.03f, 0.035f, 0.04f}, 6);
+                if (diskTotal) ui.fill(rf(1180, 320, 1180 + 460 * float(diskTotal - diskFree) / float(diskTotal), 332), blue, 6);
+                const double hoursLeft = double(diskFree) * 8 / (double(opt.bitrate) * (1 + (cfg.iso ? std::max(1, isoCams) : 0)) + 1) / 3600;
+                ui.text(wfmt(L"%.0f Go libres ≈ %.0f h", double(diskFree) / 1e9, hoursLeft), rf(1650, 310, 1890, 342), Font::Mono, colors::text, Align::Right);
+                ui.textBlock(L"Nom automatique : {projet}_{AAAAMMJJ-HHMMSS}_{PGM|ISO-CAMx}.ts. Un fichier interrompu (coupure, plantage) reste lisible jusqu'à la dernière seconde écrite.",
+                             rf(1070, 352, 1890, 420), Font::Small, colors::dim);
+
+                // ---- historique
+                card(kOHist);
+                label(L"HISTORIQUE DES ENREGISTREMENTS", 1070, 462);
+                button(kOOpen, L"Ouvrir le dossier", btn, colors::text);
+                if (history.empty()) ui.text(L"Aucun enregistrement dans ce dossier.", rf(1070, 510, 1890, 550), Font::Body, colors::dim);
+                for (size_t r = 0; r < history.size() && r < 6; ++r) {
+                    const auto& it = history[r];
+                    const RECT rr = histRow(int(r));
+                    ui.fill(rf(float(rr.left), float(rr.bottom), float(rr.right), float(rr.bottom) + 1), line);
+                    ui.text(it.name, rf(float(rr.left) + 4, float(rr.top), 1560, float(rr.bottom)), Font::Mono, colors::text);
+                    const bool current = rec.active() && it.path == widen(rec.path);
+                    const bool recovered = !recoveredRec.empty() && it.path == recoveredRec;
+                    const bool iso = it.name.find(L"_ISO-") != std::wstring::npos;
+                    const double secs = double(it.size) * 8 / (iso ? 8e6 : double(opt.bitrate) + 160000);
+                    ui.text(L"≈ " + hms(int64_t(secs)), rf(1566, float(rr.top), 1680, float(rr.bottom)), Font::Small, colors::text);
+                    ui.text(wfmt(L"%.1f Go", double(it.size) / 1e9), rf(1680, float(rr.top), 1760, float(rr.bottom)), Font::Small, colors::text);
+                    ui.text(current ? L"En cours" : recovered ? L"Récupéré" : L"Complet", rf(1764, float(rr.top), 1890, float(rr.bottom)), Font::Small,
+                            current ? red : recovered ? amber : green, Align::Right);
+                }
+
+                // ---- moniteurs et 2e écran
+                card(kOMon);
+                label(L"MONITEURS & 2E ÉCRAN", 1070, 800);
+                const int mons = GetSystemMetrics(SM_CMONITORS);
+                ui.text(mons > 1 ? L"Sortie plein écran PROGRAM → Écran 2" : L"Sortie plein écran PROGRAM → aucun 2e écran détecté", rf(1070, 820, 1690, 864), Font::Body, colors::text);
+                button(kOScreen, L"Changer", btn, colors::text);
+                ui.text(L"Flux moniteur (PGM 720p, 3 Mb/s) · arrive avec le mode MONITOR", rf(1070, 904, 1690, 948), Font::Body, colors::dim);
+                button(kOMonitor, L"Gérer", btn, colors::text);
+                ui.textBlock(L"Astuce : pour un écran dans la salle, un 2e écran HDMI sur ce PC suffit ; pour un écran éloigné, une autre régie Zu peut recevoir le PROGRAM en SRT (Serveur privé).",
+                             rf(1070, 970, 1890, 1050), Font::Small, colors::dim);
+                ui.end();
+                ++chromeCount;
+            }
+            gpu.ctx->CopyResource(uiTex.Get(), chromeTex.Get());
+            {
+                ComPtr<ID3D11Texture2D> back;
+                swap->GetBuffer(0, IID_PPV_ARGS(&back));
+                gpu.ctx->CopyResource(back.Get(), uiTex.Get());
+                swap->Present(1, 0);
+            }
+            if (n) { pgmId = cams[size_t(std::clamp(pgm, 0, n - 1))].id; pvwId = cams[size_t(std::clamp(pvw, 0, n - 1))].id; }
+            mark(7);
+            gStage = 8;
+            perSecond();
+            continue;
+        }
+
         if (srcView) {   // ================================================ SOURCES & APPAIRAGE (maquette 07)
             const std::wstring qrText = L"ZU:" + widen(ip) + L":7401:7403:" + pairCode;
             if (qrText != qrFor) { qrFor = qrText; qr = qrEncode(narrow(qrText)); chromeDirty = true; }
@@ -2544,12 +3042,14 @@ int main(int argc, char** argv) {
             ui.text(clk, rf(1030, 0, 1200, 60), Font::MonoBig, colors::text, Align::Center);
             if (rec.active()) pill(1212, 12, 210, 36, L"● REC " + hms(secsRec), redDeep, red, red);
             else pill(1212, 12, 210, 36, L"○ REC", btn, colors::dim, line);
-            pill(1432, 12, 132, 36, L"HORS DIRECT", btn, colors::dim, line);
+            if (liveCount()) pill(1432, 12, 132, 36, L"● DIRECT " + std::to_wstring(liveCount()), redDeep, red, red);
+            else pill(1432, 12, 132, 36, L"HORS DIRECT", btn, colors::dim, line);
             ui.text(wfmt(L"CPU %.0f %%", cpu) + L" · " + std::to_wstring(lateFrames) + L" img perdue" + (lateFrames > 1 ? L"s" : L""),
                     rf(1574, 0, 1906, 60), Font::Mono, colors::dim, Align::Right);
         } else {
             if (rec.active()) pill(1480, 12, 220, 38, L"● REC " + hms(secsRec), redDeep, red, red);
-            pill(1712, 12, 190, 38, L"Hors antenne", btn, colors::text, line);
+            if (liveCount()) pill(1712, 12, 190, 38, L"● EN DIRECT", redDeep, red, red);
+            else pill(1712, 12, 190, 38, L"Hors antenne", btn, colors::text, line);
         }
 
         if (pro) {
@@ -2796,7 +3296,8 @@ int main(int argc, char** argv) {
             }
             ui.fill(rf(kSLive), btn, 14);
             ui.frame(rf(kSLive), line, 2, 14);
-            ui.text(L"DIFFUSER EN DIRECT", rf(kSLive), Font::Large, colors::text, Align::Center);
+            ui.text(liveCount() ? L"● EN DIRECT · " + hms(std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - liveStarted).count()) : std::wstring(L"DIFFUSER EN DIRECT"),
+                    rf(kSLive), Font::Large, liveCount() ? red : colors::text, Align::Center);
             ui.text(L"YouTube · Facebook · Serveur privé — configurés dans le projet", rf(1288, 1040, 1900, 1072), Font::Small, colors::dim, Align::Center);
         }
         ui.end();
@@ -2854,6 +3355,8 @@ int main(int argc, char** argv) {
     }
 
     std::printf("Arrêt...\n");
+    for (size_t i = 0; i < live.size(); ++i) stopDest(i);
+    stopIsos();
     if (!home) {   // fermeture propre : vignette, réglages, plus de session « interrompue »
         rec.stop();
         saveThumb();

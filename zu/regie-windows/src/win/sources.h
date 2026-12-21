@@ -4,6 +4,7 @@
 #pragma once
 #include <atomic>
 #include <cstdint>
+#include <cstdio>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -46,6 +47,19 @@ public:
     const std::string& label() const { return label_; }
     std::string streamId;                 // identité annoncée par la caméra (SRT Access Control : r=, u=, n=, k=…)
     std::string status() const { std::lock_guard<std::mutex> lk(statusMu_); return status_; }   // dernier « ZU STAT … » reçu
+    // Enregistrement ISO : copie brute du flux reçu (sans réencodage), ajoutée au fichier en cas de reconnexion.
+    void startIso(const std::wstring& path) {
+        std::lock_guard<std::mutex> lk(isoMu_);
+        if (iso_) return;
+        iso_ = _wfopen(path.c_str(), L"ab");
+        isoPath_ = path;
+    }
+    void stopIso() {
+        std::lock_guard<std::mutex> lk(isoMu_);
+        if (iso_) { std::fclose(iso_); iso_ = nullptr; }
+    }
+    bool isoOn() { std::lock_guard<std::mutex> lk(isoMu_); return iso_ != nullptr; }
+    uint64_t isoBytes() const { return isoBytes_; }
     FramePtr latest() {
         std::lock_guard<std::mutex> lk(mu_);
         return latest_;
@@ -78,6 +92,10 @@ protected:
     GpuContext& gpu_;
     std::string label_;
     mutable std::mutex statusMu_;
+    std::mutex isoMu_;
+    FILE* iso_ = nullptr;
+    std::wstring isoPath_;
+    std::atomic<uint64_t> isoBytes_{0};
     std::string status_;
     std::atomic<bool> running_{true};
     std::atomic<bool> connected_{false};
