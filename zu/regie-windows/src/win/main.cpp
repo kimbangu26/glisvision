@@ -131,6 +131,9 @@ bool parse(int argc, char** argv, Options& o) {
 // ---------------------------------------------------------------- réglages mémorisés (%LOCALAPPDATA%\Zu\regie.txt)
 
 struct QuickTitle { std::wstring name, role; };
+// Macro (maquette 12) : suite d'actions. Types : 0 CUT, 1 AUTO, 2 MÉDIA, 3 AUDIO, 4 LOGO, 5 TITRE, 6 REC, 7 DIRECT, 8 ATTENTE, 9 NOIR
+struct MacroStep { int type = 1; std::wstring arg; float val = 1, dur = 0; };
+struct MacroDef { std::wstring name; int key = 0; std::vector<MacroStep> steps; };   // key : 1-4 ou 12 (touche F), 0 aucune
 struct Scene { std::wstring name, source; bool title = false; };   // un plan nommé : une source (+ titre)
 
 enum Trans { kCut, kFade, kWipe, kSlide, kZoom, kStinger, kTransCount };
@@ -177,6 +180,7 @@ struct Settings {
     bool afv = true;                 // le son suit la source à l'antenne ; sinon source fixe (console)
     std::wstring audioFixed;         // nom de la source fixe
     std::vector<QuickTitle> titles;
+    std::vector<MacroDef> macros;
     std::vector<Scene> scenes;
     std::vector<Dest> dests;         // diffusion en direct
     bool iso = true;                 // enregistrer aussi chaque caméra telle quelle (ISO)
@@ -190,6 +194,13 @@ struct Settings {
     bool logoOnStart = false;        // logo affiché dès l'ouverture (« logo permanent »)
     std::string path;
 
+    void defaultMacros() {
+        macros = {
+            {L"INTRODUCTION", 1, {{9, L"", 0, 0}, {3, L"", 0, 2}, {4, L"", 1, 0}, {6, L"", 1, 0}, {1, L"", 1, 0}}},
+            {L"PAUSE", 2, {{5, L"", 0, 0}, {9, L"", 1, 0}}},
+            {L"FIN", 12, {{5, L"", 0, 0}, {3, L"", -60, 3}, {9, L"", 1, 0}, {8, L"", 3, 0}, {6, L"", 0, 0}}},
+        };
+    }
     static std::vector<std::wstring> split(const std::wstring& v) {
         std::vector<std::wstring> r;
         size_t a = 0;
@@ -249,10 +260,21 @@ struct Settings {
                 dests.push_back(Dest{p[0], narrow(p[1]), unprotectKey(narrow(p[2])), p[3] != L"0"});
             }
             else if (k == "titre") { auto s = split(v); titles.push_back({s[0], s.size() > 1 ? s[1] : L""}); }
+            else if (k == "macro") { auto s = split(v); macros.push_back({s[0], s.size() > 1 ? _wtoi(s[1].c_str()) : 0, {}}); }
+            else if (k == "etape" && !macros.empty()) {
+                auto s = split(v);
+                MacroStep st;
+                st.type = std::clamp(_wtoi(s[0].c_str()), 0, 9);
+                if (s.size() > 1) st.arg = s[1];
+                if (s.size() > 2) st.val = float(_wtof(s[2].c_str()));
+                if (s.size() > 3) st.dur = float(_wtof(s[3].c_str()));
+                macros.back().steps.push_back(st);
+            }
             else if (k == "scene") { auto s = split(v); scenes.push_back({s[0], s.size() > 1 ? s[1] : L"", s.size() > 2 && s[2] == L"1"}); }
         }
         if (trans == kStinger) trans = kFade;
         if (titles.empty()) titles.push_back({titleName, titleRole});
+        if (macros.empty()) defaultMacros();
     }
     void save() const {
         std::ofstream f(widen(path).c_str());
@@ -279,6 +301,10 @@ struct Settings {
         f << "pl_auto=" << (plAuto ? 1 : 0) << "\npl_boucle=" << (plLoop ? 1 : 0) << "\npl_fin=" << narrow(plEnd) << "\n";
         for (auto& d : dests) f << "destination=" << narrow(d.name) << "|" << d.url << "|" << protectKey(d.key) << "|" << (d.on ? 1 : 0) << "\n";
         for (auto& t : titles) f << "titre=" << narrow(t.name) << "|" << narrow(t.role) << "\n";
+        for (auto& m : macros) {
+            f << "macro=" << narrow(m.name) << "|" << m.key << "\n";
+            for (auto& s : m.steps) f << "etape=" << s.type << "|" << narrow(s.arg) << "|" << s.val << "|" << s.dur << "\n";
+        }
         for (auto& s : scenes) f << "scene=" << narrow(s.name) << "|" << narrow(s.source) << "|" << (s.title ? 1 : 0) << "\n";
     }
 };
@@ -725,7 +751,7 @@ HWND createWindow() {
     RegisterClassW(&wc);
     RECT r{0, 0, W * 2 / 3, H * 2 / 3};
     AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
-    return CreateWindowExW(WS_EX_ACCEPTFILES, L"ZuRegie", L"Zu Régie v0.3.6", WS_OVERLAPPEDWINDOW | WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT,
+    return CreateWindowExW(WS_EX_ACCEPTFILES, L"ZuRegie", L"Zu Régie v0.3.7", WS_OVERLAPPEDWINDOW | WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT,
                            r.right - r.left, r.bottom - r.top, nullptr, nullptr, wc.hInstance, nullptr);
 }
 
@@ -842,6 +868,7 @@ RECT stripRect(int i) { return RECT{164 + i * 118, 898, 274 + i * 118, 998}; }
 const RECT kMaster{1790, 898, 1900, 998};
 // macros
 const RECT kMacro[3] = {{112, 1022, 352, 1064}, {362, 1022, 532, 1064}, {542, 1022, 682, 1064}};
+const RECT kMacEdit{692, 1022, 860, 1064};   // ouvre l'écran Macros & raccourcis
 
 // --- SIMPLE
 const RECT kSPgm{24, 104, 1264, 801};
@@ -1214,6 +1241,7 @@ const RECT kDSound{1426, 880, 1890, 924};
 
 // --- écran Titres & habillage (maquette 05)
 const RECT kTitBtn{816, 12, 940, 48};      // bouton « Titres » dans la barre de la régie
+const RECT kMacBtn{948, 12, 1072, 48};     // bouton « Macros »
 const RECT kTImport{1060, 14, 1318, 62}, kTExport{1328, 14, 1450, 62}, kTPvw{1460, 14, 1660, 62}, kTAir{1670, 14, 1906, 62};
 const RECT kTLib{12, 84, 386, 1068};
 RECT tplTile(int i) { return RECT{28 + (i % 2) * 180, 130 + (i / 2) * 170, 196 + (i % 2) * 180, 230 + (i / 2) * 170}; }
@@ -1235,6 +1263,26 @@ const RECT kTBgBtn{1544, 362, 1712, 406}, kTPosBtn{1726, 362, 1890, 406};
 const RECT kTAnimBtn{1544, 456, 1712, 500}, kTHoldBtn{1726, 456, 1890, 500};
 const RECT kTCountBtn{1544, 550, 1890, 594};
 const RECT kTName{1544, 652, 1890, 696}, kTRole{1544, 736, 1890, 780};
+
+// --- écran Macros & raccourcis (maquette 12)
+const RECT kKTest{1440, 14, 1700, 62}, kKSave{1712, 14, 1906, 62};
+const RECT kKList{12, 84, 342, 1068};
+RECT macRow(int i) { return RECT{24, 124 + i * 58, 330, 174 + i * 58}; }
+constexpr int kMacMax = 12;
+const RECT kKNew{24, 1004, 330, 1052};
+const RECT kKMain{354, 84, 1498, 1068};
+const RECT kKName{372, 122, 900, 178};
+constexpr int kStepMax = 12;
+RECT stepRow(int i) { return RECT{372, 196 + i * 62, 1480, 250 + i * 62}; }
+RECT stepNum(int i) { const RECT r = stepRow(i); return RECT{r.left + 10, r.top + 9, r.left + 46, r.top + 45}; }
+RECT stepBadge(int i) { const RECT r = stepRow(i); return RECT{r.left + 58, r.top + 10, r.left + 198, r.bottom - 10}; }
+RECT stepDesc(int i) { const RECT r = stepRow(i); return RECT{r.left + 212, r.top, r.right - 250, r.bottom}; }
+RECT stepVal(int i) { const RECT r = stepRow(i); return RECT{r.right - 240, r.top, r.right - 60, r.bottom}; }
+RECT stepDel(int i) { const RECT r = stepRow(i); return RECT{r.right - 52, r.top, r.right, r.bottom}; }
+const RECT kKDelMac{1250, 1010, 1480, 1052};
+const RECT kKTrig{1510, 84, 1908, 420};
+const RECT kKKey{1810, 120, 1890, 160};
+const RECT kKShort{1510, 432, 1908, 1068};
 
 struct PendView { std::string key, ip, caps, stat; std::wstring model, cam; int count = 0; };
 
@@ -1291,7 +1339,7 @@ int main(int argc, char** argv) {
 
     GpuContext gpu;
     if (!gpu.init(opt.adapter)) return fatal(L"Aucun GPU Direct3D 11 avec décodage vidéo.");
-    std::printf("Zu Régie v0.3.6 — GPU : %s\n", gpu.adapterName.c_str());
+    std::printf("Zu Régie v0.3.7 — GPU : %s\n", gpu.adapterName.c_str());
     Compositor comp;
     if (!comp.init(gpu, W, H)) return fatal(L"Initialisation du compositeur impossible.");
     auto uiTex = comp.createBgra(), mixA = comp.createBgra(), mixB = comp.createBgra(), titleTex = comp.createBgra(),
@@ -1776,6 +1824,65 @@ int main(int argc, char** argv) {
         cfg.save();
         say(std::to_wstring(rows.size()) + L" titres importés");
     };
+    // ------------------------------------------------ macros & raccourcis (maquette 12)
+    bool macView = false;
+    int selMac = 0;                  // macro choisie dans l'éditeur
+    int macRun = -1;                 // macro en cours d'exécution
+    size_t macStep = 0;
+    auto macWait = std::chrono::steady_clock::now();
+    bool macWaitMedia = false;
+    struct AudioFade { std::string id; float from, to; std::chrono::steady_clock::time_point t0; float dur; };
+    std::vector<AudioFade> fades;
+    static const wchar_t* kStepNames[10] = {L"CUT", L"AUTO", L"MÉDIA", L"AUDIO", L"LOGO", L"TITRE", L"REC", L"DIRECT", L"ATTENTE", L"NOIR"};
+    static const Color kStepColors[10] = {{0.55f, 0.7f, 1, 1}, {0.55f, 0.7f, 1, 1}, {0.45f, 0.9f, 0.6f, 1}, {0.95f, 0.75f, 0.3f, 1}, {0.8f, 0.6f, 1, 1},
+                                          {0.8f, 0.6f, 1, 1}, {1, 0.45f, 0.45f, 1}, {1, 0.45f, 0.45f, 1}, {0.75f, 0.77f, 0.8f, 1}, {0.75f, 0.77f, 0.8f, 1}};
+    auto keyName = [](int k) { return k ? L"F" + std::to_wstring(k) : std::wstring(L"—"); };
+    auto stepText = [&](const MacroStep& s) -> std::wstring {
+        const std::wstring a = s.arg.empty() ? std::wstring() : L"« " + s.arg + L" »";
+        switch (s.type) {
+        case 0: return L"CUT vers " + (a.empty() ? L"la première caméra" : a);
+        case 1: return L"AUTO (transition du projet) vers " + (a.empty() ? L"la première caméra" : a);
+        case 2: return a.empty() ? L"Lancer le média à l'antenne (depuis le début)" : L"Lancer " + a + L" depuis le début";
+        case 3: return (s.arg.empty() ? std::wstring(L"PROGRAM") : s.arg) + (s.val <= -60 ? L" → coupé" : L" → " + wfmt(L"%+.0f dB", s.val));
+        case 4: return s.val > 0 ? L"Afficher le logo" : L"Masquer le logo";
+        case 5: return s.val > 0 ? (a.empty() ? L"Afficher le titre en cours" : L"Afficher le titre " + a) : L"Retirer le titre";
+        case 6: return s.val > 0 ? L"Démarrer l'enregistrement (PGM + ISO)" : L"Arrêter l'enregistrement";
+        case 7: return s.val > 0 ? L"Démarrer le direct (destinations cochées)" : L"Arrêter le direct";
+        case 8: return s.val < 0 ? L"Attendre la fin du média à l'antenne" : L"Attendre";
+        default: return s.val > 0 ? L"Fondu au noir" : L"Sortir du noir";
+        }
+    };
+    auto stepValue = [&](const MacroStep& s) -> std::wstring {
+        if (s.type == 3) return s.dur > 0 ? wfmt(L"en %.0f s", s.dur) : L"immédiat";
+        if (s.type == 8) return s.val < 0 ? L"fin du média" : wfmt(L"%.0f s", s.val);
+        if (s.type == 1) return wfmt(L"%.1f s", cfg.autoMs / 1000.0);
+        return L"immédiat";
+    };
+    auto macDuration = [&](const MacroDef& m) {
+        double t = 0;
+        for (auto& s : m.steps) {
+            if (s.type == 8 && s.val > 0) t += s.val;
+            else if (s.type == 1) t += cfg.autoMs / 1000.0;
+        }
+        return t;
+    };
+    auto runMacro = [&](int m) {
+        if (cfg.macros.empty()) cfg.defaultMacros();
+        if (m < 0 || m >= int(cfg.macros.size())) return;
+        macRun = m;
+        macStep = 0;
+        macWait = std::chrono::steady_clock::now();
+        macWaitMedia = false;
+        say(L"Macro " + cfg.macros[size_t(m)].name);
+        std::printf("[macro] %s\n", narrow(cfg.macros[size_t(m)].name).c_str());
+    };
+    auto stopMacro = [&] {
+        if (macRun < 0) return;
+        say(L"Macro " + cfg.macros[size_t(macRun)].name + L" arrêtée");
+        macRun = -1;
+        fades.clear();
+    };
+
 
 
     auto autoPvw = [&] { startTransition(pvw, cfg.trans, cfg.autoMs); };
@@ -2358,7 +2465,7 @@ int main(int argc, char** argv) {
                 ui.text(L"ZU", rf(38, 0, 120, 84), Font::Title, colors::text);
                 ui.text(L"Régie vidéo multicaméra", rf(124, 0, 700, 84), Font::Body, colors::dim);
                 if (std::chrono::steady_clock::now() < statusUntil) ui.text(status, rf(620, 0, 1240, 84), Font::Small, amber, Align::Center);
-                ui.text(L"v0.3.6 · " + hw.windows + L" · " + hw.host, rf(1100, 0, 1680, 84), Font::Mono, colors::dim, Align::Right);
+                ui.text(L"v0.3.7 · " + hw.windows + L" · " + hw.host, rf(1100, 0, 1680, 84), Font::Mono, colors::dim, Align::Right);
                 button(kHFr, L"FR", btn, colors::text);
                 button(kHGear, L"⚙", btn, colors::text, Font::Large);
                 ui.fill(rf(0, 84, W, 85), line);
@@ -2500,25 +2607,143 @@ int main(int argc, char** argv) {
             if (dbl) { if (!tr.active()) { pgm = i; if (pvw == i && n > 1) pvw = (i + 1) % n; } }   // double-clic : CUT direct
             else pvw = i;
         };
-        auto runMacro = [&](int m) {
-            if (m == 0) {   // INTRODUCTION : logo, enregistrement, puis AUTO vers la première caméra
-                logoOn = true;
-                if (!rec.active()) toggleRec();
-                for (int i = 0; i < n; ++i) if (!cams[size_t(i)].media) { startTransition(i, cfg.trans == kCut ? kFade : cfg.trans, cfg.autoMs); break; }
-                say(L"Macro INTRODUCTION");
-            } else if (m == 1) {   // PAUSE : AUTO vers la première image (fond d'attente), sinon fondu au noir
-                int img = -1;
-                for (int i = 0; i < n; ++i) if (cams[size_t(i)].media && !cams[size_t(i)].video) { img = i; break; }
-                if (img >= 0) startTransition(img, kFade, cfg.autoMs); else ftb = true;
-                say(L"Macro PAUSE");
-            } else {   // FIN : retire le titre, fondu au noir
-                setTitle(false);
-                ftb = true;
-                say(L"Macro FIN");
-            }
-        };
         if (!gEvents.empty()) chromeDirty = true;
         for (const Ev& e : std::exchange(gEvents, {})) {
+            if (macView) {   // ------------------------------------------------ écran Macros & raccourcis
+                if (e.type == Ev::Drop || e.type == Ev::Move || e.type == Ev::Up) continue;
+                if (cfg.macros.empty()) cfg.defaultMacros();
+                selMac = std::clamp(selMac, 0, int(cfg.macros.size()) - 1);
+                MacroDef& mac = cfg.macros[size_t(selMac)];
+                if (e.type == Ev::Char) {
+                    if (focus != 90) continue;
+                    std::wstring& s = mac.name;
+                    if (e.code == 8) { if (!s.empty()) s.pop_back(); }
+                    else if (e.code == 13 || e.code == 27 || e.code == 9) { if (s.empty()) s = L"MACRO " + std::to_wstring(selMac + 1); focus = 0; cfg.save(); }
+                    else if (e.code >= 32 && s.size() < 24) s.push_back(wchar_t(towupper(wchar_t(e.code))));
+                    continue;
+                }
+                if (e.type == Ev::Key) {
+                    if (focus) continue;
+                    if (e.code == VK_ESCAPE) { if (macRun >= 0) stopMacro(); else { macView = false; chromeDirty = true; } }
+                    else if ((e.code >= VK_F1 && e.code <= VK_F4) || e.code == VK_F12) {
+                        const int fk = int(e.code - VK_F1) + 1;
+                        for (size_t m = 0; m < cfg.macros.size(); ++m) if (cfg.macros[m].key == fk) { runMacro(int(m)); break; }
+                    }
+                    continue;
+                }
+                if (e.type != Ev::Down) continue;
+                const int x = e.x, y = e.y;
+                if (focus) { if (mac.name.empty()) mac.name = L"MACRO " + std::to_wstring(selMac + 1); focus = 0; cfg.save(); }
+                if (inside(kSBack, x, y)) { macView = false; chromeDirty = true; continue; }
+                if (inside(kKTest, x, y)) { if (macRun >= 0) stopMacro(); else runMacro(selMac); continue; }
+                if (inside(kKSave, x, y)) { cfg.save(); say(L"Macros enregistrées dans le projet « " + cfg.project + L" »"); continue; }
+                bool done = false;
+                for (int i = 0; i < int(cfg.macros.size()) && i < kMacMax; ++i)
+                    if (inside(macRow(i), x, y)) { selMac = i; done = true; if (e.dbl) runMacro(i); }
+                if (done) continue;
+                if (inside(kKNew, x, y)) {
+                    if (cfg.macros.size() >= size_t(kMacMax)) { say(L"12 macros au plus"); continue; }
+                    cfg.macros.push_back({L"", 0, {{1, L"", 1, 0}}});   // nom vide : saisi tout de suite
+                    selMac = int(cfg.macros.size()) - 1;
+                    focus = 90;
+                    cfg.save();
+                    continue;
+                }
+                if (inside(kKName, x, y)) { focus = 90; continue; }
+                if (inside(kKDelMac, x, y)) {
+                    if (macRun >= 0) stopMacro();
+                    cfg.macros.erase(cfg.macros.begin() + selMac);
+                    if (cfg.macros.empty()) cfg.defaultMacros();
+                    selMac = std::max(0, selMac - 1);
+                    cfg.save();
+                    continue;
+                }
+                if (inside(kKKey, x, y)) {   // touche : aucune -> F1 -> F2 -> F3 -> F4 -> F12 -> aucune (une seule macro par touche)
+                    static const int keys[6] = {0, 1, 2, 3, 4, 12};
+                    int i = 0;
+                    while (i < 6 && keys[i] != mac.key) ++i;
+                    mac.key = keys[(i + 1) % 6];
+                    for (auto& o : cfg.macros) if (&o != &mac && o.key == mac.key && mac.key) o.key = 0;
+                    cfg.save();
+                    continue;
+                }
+                // étapes
+                std::vector<std::wstring> srcNames, mediaNames;
+                for (auto& c : cams) { srcNames.push_back(c.name); if (c.media && c.video) mediaNames.push_back(c.name); }
+                auto cycle = [](const std::vector<std::wstring>& list, const std::wstring& cur) {   // "" -> 1er -> ... -> ""
+                    if (list.empty()) return std::wstring();
+                    auto it = std::find(list.begin(), list.end(), cur);
+                    if (cur.empty()) return list[0];
+                    if (it == list.end() || it + 1 == list.end()) return std::wstring();
+                    return *(it + 1);
+                };
+                const int ns = int(mac.steps.size());
+                for (int i = 0; i < ns && i < kStepMax; ++i) {
+                    if (!inside(stepRow(i), x, y)) continue;
+                    done = true;
+                    MacroStep& s = mac.steps[size_t(i)];
+                    if (inside(stepDel(i), x, y)) { mac.steps.erase(mac.steps.begin() + i); break; }
+                    if (inside(stepNum(i), x, y)) { if (i > 0) std::swap(mac.steps[size_t(i)], mac.steps[size_t(i - 1)]); break; }
+                    if (inside(stepBadge(i), x, y)) {   // type suivant, valeurs par défaut
+                        s.type = (s.type + 1) % 10;
+                        s.arg.clear();
+                        s.val = s.type == 3 ? 0.f : s.type == 8 ? 2.f : 1.f;
+                        s.dur = s.type == 3 ? 2.f : 0.f;
+                        break;
+                    }
+                    if (inside(stepVal(i), x, y)) {
+                        if (s.type == 3) {   // niveau et durée du fondu
+                            static const float lv[6] = {0, -6, -12, -20, -60, 0};
+                            static const float du[6] = {0, 2, 2, 3, 3, 2};
+                            int k = 0;
+                            while (k < 6 && !(lv[k] == s.val && du[k] == s.dur)) ++k;
+                            k = (k + 1) % 6;
+                            s.val = lv[k];
+                            s.dur = du[k];
+                        } else if (s.type == 8) {
+                            static const float w[9] = {1, 2, 3, 5, 10, 15, 30, 60, -1};
+                            int k = 0;
+                            while (k < 9 && w[k] != s.val) ++k;
+                            s.val = w[(k + 1) % 9];
+                        }
+                        break;
+                    }
+                    // description : la cible ou le sens de l'action
+                    switch (s.type) {
+                    case 0: case 1: s.arg = cycle(srcNames, s.arg); break;
+                    case 2: s.arg = cycle(mediaNames, s.arg); break;
+                    case 3: {
+                        std::vector<std::wstring> ids;
+                        for (auto& m : mixer.inputs) ids.push_back(widen(m->id));
+                        s.arg = cycle(ids, s.arg);
+                        break;
+                    }
+                    case 5: {
+                        std::vector<std::wstring> names;
+                        for (auto& t : cfg.titles) names.push_back(t.name);
+                        if (s.val <= 0) { s.val = 1; s.arg.clear(); }
+                        else if (s.arg.empty() && !names.empty()) s.arg = names[0];
+                        else {
+                            auto it = std::find(names.begin(), names.end(), s.arg);
+                            if (it == names.end() || it + 1 == names.end()) { s.val = 0; s.arg.clear(); }
+                            else s.arg = *(it + 1);
+                        }
+                        break;
+                    }
+                    case 8: s.val = s.val < 0 ? 2.f : -1.f; break;
+                    default: s.val = s.val > 0 ? 0.f : 1.f; break;
+                    }
+                    break;
+                }
+                if (done) { cfg.save(); continue; }
+                const RECT addR{372, 196 + std::min(ns, kStepMax) * 62 + 8, 640, 196 + std::min(ns, kStepMax) * 62 + 54};
+                if (inside(addR, x, y)) {
+                    if (ns >= kStepMax) say(L"12 actions au plus par macro");
+                    else { mac.steps.push_back({8, L"", 2, 0}); cfg.save(); }
+                    continue;
+                }
+                continue;
+            }
             if (titView) {   // ------------------------------------------------ écran Titres & habillage
                 if (e.type == Ev::Drop || e.type == Ev::Move || e.type == Ev::Up) continue;
                 if (e.type == Ev::Char) {
@@ -2956,9 +3181,11 @@ int main(int argc, char** argv) {
                 else if (k == 'B') ftb = !ftb;
                 else if (k == VK_SPACE && proMode) cut();
                 else if (k == VK_RETURN && proMode) autoPvw();
-                else if (k == VK_F1) runMacro(0);
-                else if (k == VK_F2) runMacro(1);
-                else if (k == VK_F12) runMacro(2);
+                else if (k == VK_ESCAPE && macRun >= 0) stopMacro();
+                else if ((k >= VK_F1 && k <= VK_F4) || k == VK_F12) {
+                    const int fk = int(k - VK_F1) + 1;
+                    for (size_t m = 0; m < cfg.macros.size(); ++m) if (cfg.macros[m].key == fk) { runMacro(int(m)); break; }
+                }
                 else if (k >= VK_F5 && k <= VK_F11 && proMode) {
                     const size_t s = k - VK_F5;
                     if (s < cfg.scenes.size()) {
@@ -2977,6 +3204,7 @@ int main(int argc, char** argv) {
                 if (inside(kSrcBtn, x, y)) { srcView = true; focus = 0; chromeDirty = true; continue; }
                 if (inside(kMedBtn, x, y)) { medView = true; focus = 0; chromeDirty = true; continue; }
                 if (inside(kTitBtn, x, y)) { titView = true; focus = 0; chromeDirty = true; titleDirty = true; continue; }
+                if (inside(kMacBtn, x, y)) { macView = true; focus = 0; chromeDirty = true; continue; }
                 if (cfg.pro && inside(RECT{1432, 12, 1564, 48}, x, y)) { outView = true; focus = 0; chromeDirty = true; scanHistory(); continue; }
                 if (inside(kModeSimple, x, y)) { cfg.pro = false; cfg.save(); continue; }
                 if (inside(kModePro, x, y)) { cfg.pro = true; cfg.save(); continue; }
@@ -3116,7 +3344,8 @@ int main(int argc, char** argv) {
                     }
                     if (inside(kMaster, x, y) && y >= kMaster.bottom - 34) mixer.casque.mute = !mixer.casque.mute;
                 } else if (inside(kPMacros, x, y)) {
-                    for (int m = 0; m < 3; ++m) if (inside(kMacro[m], x, y)) runMacro(m);
+                    for (int m = 0; m < 3; ++m) if (inside(kMacro[m], x, y)) { if (macRun == m) stopMacro(); else runMacro(m); }
+                    if (inside(kMacEdit, x, y)) { macView = true; focus = 0; chromeDirty = true; if (cfg.macros.empty()) cfg.defaultMacros(); }
                     if (x >= 1100) say(L"Intercom : prochaine version");
                 }
             } else if (e.type == Ev::Move && tr.manual) {
@@ -3229,6 +3458,65 @@ int main(int argc, char** argv) {
         mark(4);
         gStage = 5;
         // --- audio : vumètres de toutes les sources ; écoute et enregistrement de la source du son
+        {   // macros : fondus audio en cours, puis étapes de la macro qui tourne
+            const auto now = std::chrono::steady_clock::now();
+            for (auto it = fades.begin(); it != fades.end();) {
+                float* f = nullptr;
+                if (it->id.empty()) f = &mixer.pgm.fader;
+                else if (MixerInput* m = mixer.find(it->id)) f = &m->s.fader;
+                const float k = it->dur > 0 ? std::min(1.f, std::chrono::duration<float>(now - it->t0).count() / it->dur) : 1.f;
+                if (f) *f = it->from + (it->to - it->from) * k;
+                if (!f || k >= 1.f) it = fades.erase(it); else ++it;
+            }
+            int guard = 0;
+            while (macRun >= 0 && macRun < int(cfg.macros.size()) && guard++ < 32) {
+                const MacroDef& mac = cfg.macros[size_t(macRun)];
+                if (now < macWait || tr.active()) break;
+                if (macWaitMedia) {
+                    if (n && cams[size_t(std::clamp(pgm, 0, n - 1))].video && !cams[size_t(std::clamp(pgm, 0, n - 1))].video->ended()) break;
+                    macWaitMedia = false;
+                }
+                if (macStep >= mac.steps.size()) { say(L"Macro " + mac.name + L" terminée"); macRun = -1; break; }
+                const MacroStep s = mac.steps[macStep++];
+                auto target = [&]() {   // source nommée, sinon la première caméra
+                    if (!s.arg.empty()) return indexByName(s.arg);
+                    for (int i = 0; i < n; ++i) if (!cams[size_t(i)].media) return i;
+                    return n ? 0 : -1;
+                };
+                switch (s.type) {
+                case 0: { const int i = target(); if (i >= 0) { pgm = i; if (cfg.pro && pvw == pgm) pvw = std::min(n - 1, pgm + 1); } break; }
+                case 1: { const int i = target(); if (i >= 0) startTransition(i, cfg.trans, cfg.autoMs); break; }
+                case 2: {
+                    const int i = s.arg.empty() ? pgm : indexByName(s.arg);
+                    if (i >= 0 && i < n && cams[size_t(i)].video) { cams[size_t(i)].video->seek(0); cams[size_t(i)].video->play(); }
+                    break;
+                }
+                case 3: {
+                    const std::string id = narrow(s.arg);
+                    float* f = id.empty() ? &mixer.pgm.fader : nullptr;
+                    if (!f) if (MixerInput* m = mixer.find(id)) f = &m->s.fader;
+                    if (f) {
+                        fades.erase(std::remove_if(fades.begin(), fades.end(), [&](const AudioFade& a) { return a.id == id; }), fades.end());
+                        if (s.dur > 0) fades.push_back({id, *f, s.val, now, s.dur}); else *f = s.val;
+                    }
+                    break;
+                }
+                case 4: logoOn = s.val > 0; break;
+                case 5:
+                    if (s.val > 0 && !s.arg.empty())
+                        for (auto& t : cfg.titles) if (t.name == s.arg) { cfg.titleName = t.name; cfg.titleRole = t.role; titleDirty = true; titleOn = false; titleA = 0; break; }
+                    setTitle(s.val > 0);
+                    break;
+                case 6: if ((s.val > 0) != rec.recording) toggleRec(); break;
+                case 7: if (s.val > 0) startLive(); else stopLive(); break;
+                case 8:
+                    if (s.val < 0) macWaitMedia = true;
+                    else macWait = now + std::chrono::milliseconds(int(s.val * 1000));
+                    break;
+                default: ftb = s.val > 0; break;
+                }
+            }
+        }
         if (plIdx >= 0 && plIdx < int(cfg.playlist.size()) && !tr.active()) {   // playlist : enchaînement automatique
             const int i = indexByPath(cams, cfg.playlist[size_t(plIdx)]);
             if (i < 0) plIdx = -1;
@@ -3282,6 +3570,117 @@ int main(int argc, char** argv) {
 
         mark(5);
         gStage = 6;
+        if (macView) {   // ================================================ MACROS & RACCOURCIS (maquette 12)
+            if (cfg.macros.empty()) cfg.defaultMacros();
+            selMac = std::clamp(selMac, 0, int(cfg.macros.size()) - 1);
+            const MacroDef& mac = cfg.macros[size_t(selMac)];
+            ui.begin();
+            ui.clear(Color{0.035f, 0.04f, 0.05f, 1.f});
+            ui.fill(rf(0, 0, W, 76), Color{0.055f, 0.06f, 0.07f});
+            ui.fill(rf(0, 75, W, 76), line);
+            button(kSBack, L"← Régie", btn, colors::text);
+            ui.text(L"Macros & raccourcis", rf(168, 0, 500, 76), Font::Normal, colors::text);
+            if (std::chrono::steady_clock::now() < statusUntil) ui.text(status, rf(520, 0, 1420, 76), Font::Small, amber, Align::Center);
+            button(kKTest, macRun >= 0 ? L"■ Arrêter la macro" : L"Tester la macro", macRun >= 0 ? redDeep : btn, colors::text, Font::Button, macRun >= 0 ? red : line);
+            button(kKSave, L"Enregistrer", Color{0.2f, 0.45f, 0.95f}, colors::text, Font::Button, blue);
+
+            // ---- liste des macros
+            card(kKList);
+            label(L"MACROS DU PROJET", 30, 96, 300);
+            for (int i = 0; i < int(cfg.macros.size()) && i < kMacMax; ++i) {
+                const RECT r = macRow(i);
+                const auto& m = cfg.macros[size_t(i)];
+                const bool sel = i == selMac, run = i == macRun;
+                if (sel || run) {
+                    ui.fill(rf(r), run ? Color{0.06f, 0.16f, 0.1f} : blueDeep, 8);
+                    ui.frame(rf(r), run ? green : blue, 2.f, 8);
+                }
+                ui.text((run ? L"▶ " : L"") + m.name, rf(float(r.left) + 16, float(r.top), float(r.right) - 70, float(r.bottom)), Font::Body, colors::text);
+                if (m.key) {
+                    const RECT k{r.right - 62, r.top + 10, r.right - 12, r.bottom - 10};
+                    ui.frame(rf(k), line, 1.5f, 6);
+                    ui.text(keyName(m.key), rf(k), Font::Mono, colors::text, Align::Center);
+                }
+            }
+            button(kKNew, L"+ Nouvelle macro", btn, colors::text);
+
+            // ---- macro choisie
+            card(kKMain);
+            label(L"MACRO", 372, 96);
+            field(kKName, mac.name, focus == 90, Font::Large);
+            const double d = macDuration(mac);
+            ui.text(std::to_wstring(mac.steps.size()) + (mac.steps.size() > 1 ? L" étapes" : L" étape") + (d > 0 ? wfmt(L" · durée ≈ %.0f s", d) : std::wstring()) +
+                        L" · s'arrête proprement si interrompue (Échap)",
+                    rf(910, 122, 1480, 178), Font::Small, colors::dim, Align::Right);
+            const int ns = int(mac.steps.size());
+            for (int i = 0; i < ns && i < kStepMax; ++i) {
+                const MacroStep& s = mac.steps[size_t(i)];
+                const RECT r = stepRow(i);
+                const bool cur = macRun == selMac && int(macStep) - 1 == i;
+                const bool doneS = macRun == selMac && i < int(macStep) - 1;
+                ui.fill(rf(r), cur ? Color{0.06f, 0.14f, 0.09f} : Color{0.07f, 0.075f, 0.09f}, 10);
+                ui.frame(rf(r), cur ? green : line, cur ? 2.f : 1.f, 10);
+                const RECT nr = stepNum(i);
+                ui.fill(rf(nr), Color{0.14f, 0.15f, 0.18f}, 18);
+                ui.text(doneS ? L"✓" : std::to_wstring(i + 1), rf(nr), Font::Button, doneS ? green : colors::text, Align::Center);
+                const RECT b = stepBadge(i);
+                const Color bc = kStepColors[s.type];
+                ui.fill(rf(b), Color{bc.r * 0.18f, bc.g * 0.18f, bc.b * 0.18f, 1}, 6);
+                ui.text(kStepNames[s.type], rf(b), Font::Button, bc, Align::Center);
+                ui.text(stepText(s), rf(stepDesc(i)), Font::Body, colors::text);
+                ui.text(stepValue(s), rf(stepVal(i)), Font::Mono, colors::dim, Align::Right);
+                ui.text(L"✕", rf(stepDel(i)), Font::Small, colors::dim, Align::Center);
+            }
+            const RECT addR{372, 196 + std::min(ns, kStepMax) * 62 + 8, 640, 196 + std::min(ns, kStepMax) * 62 + 54};
+            if (ns < kStepMax) button(addR, L"+ Ajouter une action", btn, colors::text);
+            ui.textBlock(L"Clic sur l'étiquette : type d'action · sur le texte : la cible (source, média, voie, titre) · sur la valeur : niveau, durée · sur le numéro : monter d'un cran. "
+                         L"Une étape attend la fin de la transition précédente.",
+                         rf(372, 1000, 1236, 1062), Font::Small, colors::dim);
+            button(kKDelMac, L"Supprimer la macro", Color{0.22f, 0.08f, 0.09f}, Color{1, 0.6f, 0.6f, 1}, Font::Button, Color{0.4f, 0.15f, 0.15f});
+
+            // ---- déclencheurs
+            card(kKTrig);
+            label(L"DÉCLENCHEURS DE « " + mac.name + L" »", 1528, 96, 370);
+            ui.text(L"Clavier", rf(1528, 120, 1800, 160), Font::Body, colors::text);
+            ui.fill(rf(kKKey), ui_colors::field, 6);
+            ui.frame(rf(kKKey), blue, 1.5f, 6);
+            ui.text(keyName(mac.key), rf(kKKey), Font::Mono, colors::text, Align::Center);
+            ui.text(L"Bouton de la barre MACROS (3 premières)", rf(1528, 168, 1890, 200), Font::Small, selMac < 3 ? green : colors::dim);
+            const wchar_t* soon[4][2] = {{L"MIDI", L"à venir"}, {L"Télécommande", L"à venir"}, {L"Companion / Stream Deck", L"à venir"}, {L"Programmé", L"à venir"}};
+            for (int k = 0; k < 4; ++k) {
+                ui.text(soon[k][0], rf(1528, 214 + k * 46, 1800, 254 + k * 46), Font::Body, colors::dim);
+                ui.text(soon[k][1], rf(1700, 214 + k * 46, 1890, 254 + k * 46), Font::Small, colors::dim, Align::Right);
+            }
+
+            // ---- raccourcis
+            card(kKShort);
+            label(L"RACCOURCIS DE LA RÉGIE", 1528, 444, 360);
+            const wchar_t* sc[][2] = {{L"1 – 9", L"Source en PREVIEW"}, {L"Ctrl + 1 – 9", L"CUT direct"}, {L"Espace", L"CUT"}, {L"Entrée", L"AUTO"},
+                                      {L"B", L"Fondu au noir"}, {L"Ctrl + R", L"Démarrer / arrêter REC"}, {L"Ctrl + T", L"Titre à l'antenne / retiré"},
+                                      {L"F1 – F4, F12", L"Macros"}, {L"F5 – F11", L"Scènes (PRO)"}, {L"Échap", L"Arrêter la macro"}};
+            for (int k = 0; k < 10; ++k) {
+                const float yy = 482.f + float(k) * 54.f;
+                const float kw = ui.measure(sc[k][0], Font::Mono) + 20;
+                ui.frame(rf(1528, yy + 6, 1528 + kw, yy + 40), line, 1.5f, 6);
+                ui.text(sc[k][0], rf(1528, yy + 6, 1528 + kw, yy + 40), Font::Mono, colors::text, Align::Center);
+                ui.text(sc[k][1], rf(1690, yy, 1900, yy + 46), Font::Small, colors::text);
+            }
+            ui.end();
+            ++chromeCount;
+            gpu.ctx->CopyResource(uiTex.Get(), chromeTex.Get());
+            {
+                ComPtr<ID3D11Texture2D> back;
+                swap->GetBuffer(0, IID_PPV_ARGS(&back));
+                gpu.ctx->CopyResource(back.Get(), uiTex.Get());
+                swap->Present(1, 0);
+            }
+            if (n) { pgmId = cams[size_t(std::clamp(pgm, 0, n - 1))].id; pvwId = cams[size_t(std::clamp(pvw, 0, n - 1))].id; }
+            mark(7);
+            gStage = 8;
+            perSecond();
+            continue;
+        }
+
         if (titView) {   // ================================================ TITRES & HABILLAGE (maquette 05)
             const double pt = std::chrono::duration<double>(std::chrono::steady_clock::now() - prevT0).count();
             const double hold = cfg.holdS > 0 ? double(cfg.holdS) : 3.0;
@@ -4271,8 +4670,9 @@ int main(int argc, char** argv) {
         ui.text(pend.count ? L"Sources  ● " + std::to_wstring(pend.count) : L"Sources", rf(kSrcBtn), Font::Label, pend.count ? colors::text : colors::dim, Align::Center);
         button(kMedBtn, L"Médias", btn, colors::dim, Font::Label);
         button(kTitBtn, titleOn ? L"Titres ●" : L"Titres", titleOn ? redDeep : btn, titleOn ? colors::text : colors::dim, Font::Label, titleOn ? red : line);
+        button(kMacBtn, macRun >= 0 ? L"Macro ▶" : L"Macros", macRun >= 0 ? Color{0.06f, 0.16f, 0.1f} : btn, macRun >= 0 ? colors::text : colors::dim, Font::Label, macRun >= 0 ? green : line);
         if (std::chrono::steady_clock::now() < statusUntil)
-            ui.text(status, rf(948, 0, pro ? 1100 : 1280, 60), Font::Small, amber, Align::Center);
+            ui.text(status, rf(1080, 0, pro ? 1420 : 1280, 60), Font::Small, amber, Align::Center);
         if (pro) {
             SYSTEMTIME st;
             GetLocalTime(&st);
@@ -4473,8 +4873,12 @@ int main(int argc, char** argv) {
             // --- macros et intercom
             card(kPMacros);
             label(L"MACROS", 22, 1030, 90);
-            static const wchar_t* macros[3] = {L"INTRODUCTION  F1", L"PAUSE  F2", L"FIN  F12"};
-            for (int m = 0; m < 3; ++m) button(kMacro[m], macros[m], btn, colors::text);
+            for (int m = 0; m < 3 && m < int(cfg.macros.size()); ++m) {
+                const auto& mc = cfg.macros[size_t(m)];
+                const bool run = macRun == m;
+                button(kMacro[m], run ? L"■ " + mc.name : mc.name + (mc.key ? L"  " + keyName(mc.key) : L""), run ? blueDeep : btn, colors::text, Font::Button, run ? blue : line);
+            }
+            button(kMacEdit, L"Éditer ›", btn, colors::dim);
             label(L"INTERCOM", 1080, 1030, 110);
             button(RECT{1190, 1022, 1470, 1064}, L"Parler à TOUS (maintenir)", Color{0.07f, 0.12f, 0.08f}, colors::dim, Font::Button, Color{0.15f, 0.3f, 0.18f});
             ui.text(L"Enregistrements : " + outDirShort, rf(1490, 1014, 1900, 1072), Font::Small, colors::dim, Align::Right);
