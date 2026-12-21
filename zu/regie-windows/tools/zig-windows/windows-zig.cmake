@@ -1,0 +1,8 @@
+set(CMAKE_SYSTEM_NAME Windows)
+set(CMAKE_SYSTEM_PROCESSOR x86_64)
+set(_d "${CMAKE_CURRENT_LIST_DIR}")
+set(CMAKE_C_COMPILER   "${_d}/zig-cc.cmd")
+set(CMAKE_CXX_COMPILER "${_d}/zig-cxx.cmd")
+set(CMAKE_AR           "${_d}/zig-ar.cmd" CACHE FILEPATH "" FORCE)
+set(CMAKE_RANLIB       "${_d}/zig-ranlib.cmd" CACHE FILEPATH "" FORCE)
+set(CMAKE_RC_COMPILER  "${_d}/zig-rc.cmd")
