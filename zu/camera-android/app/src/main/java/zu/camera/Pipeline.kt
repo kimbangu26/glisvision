@@ -154,12 +154,14 @@ class Pipeline(private val ctx: Context, val cfg: SpikeConfig) {
     /** Vrai quand la régie a mis cette caméra à l'antenne (tally rouge). */
     @Volatile var onAir = false
         private set
+    @Volatile private var preview = false
     @Volatile private var lastTallyAt = 0L
 
     private fun onControl(msg: String) {
         when (msg) {
-            "ZU TALLY PGM" -> { onAir = true; lastTallyAt = SystemClock.elapsedRealtime() }
-            "ZU TALLY OFF" -> { onAir = false; lastTallyAt = SystemClock.elapsedRealtime() }
+            "ZU TALLY PGM" -> { onAir = true; preview = false; lastTallyAt = SystemClock.elapsedRealtime() }
+            "ZU TALLY PVW" -> { onAir = false; preview = true; lastTallyAt = SystemClock.elapsedRealtime() }
+            "ZU TALLY OFF" -> { onAir = false; preview = false; lastTallyAt = SystemClock.elapsedRealtime() }
         }
     }
 
@@ -167,6 +169,8 @@ class Pipeline(private val ctx: Context, val cfg: SpikeConfig) {
 
     /** Tally fiable : la régie le répète chaque seconde ; sans nouvelles depuis 3 s, on l'éteint. */
     fun tallyOnAir(): Boolean = onAir && connected && SystemClock.elapsedRealtime() - lastTallyAt < 3000
+    /** Caméra en préparation (PREVIEW, mode Pro de la régie) : tally vert. */
+    fun tallyPreview(): Boolean = preview && connected && SystemClock.elapsedRealtime() - lastTallyAt < 3000
 
     /** Ligne d'état courte pour le bandeau (débit envoyé, RTT). */
     fun statusLine(): String {

@@ -81,9 +81,16 @@ class MainActivity : Activity() {
     private val fastTick = object : Runnable {   // tally : réaction en moins de 0,1 s
         override fun run() {
             service?.pipeline?.setDisplayRotation((display?.rotation ?: 0) * 90)   // suit le retournement du téléphone
-            val on = service?.pipeline?.tallyOnAir() == true
-            tally.visibility = if (on) View.VISIBLE else View.GONE
+            val p = service?.pipeline
+            val on = p?.tallyOnAir() == true
+            val pv = !on && p?.tallyPreview() == true
+            tally.visibility = if (on || pv) View.VISIBLE else View.GONE
             onAir.visibility = tally.visibility
+            if (on || pv) {
+                tally.setBackgroundResource(if (on) R.drawable.tally_border else R.drawable.tally_border_pvw)
+                onAir.text = if (on) "● ANTENNE" else "● PRÊT"
+                onAir.setBackgroundColor(Color.parseColor(if (on) "#E5252B" else "#1F9D4A"))
+            }
             ui.postDelayed(this, 100)
         }
     }
