@@ -365,6 +365,7 @@ L'écran est organisé comme une vraie régie de télévision.
 | Sorties & diffusion (08) : direct RTMP / RTMPS (YouTube, Facebook) et SRT, une seule compression partagée, reconnexion automatique par destination, clés chiffrées (DPAPI), enregistrement PROGRAM + ISO par caméra, historique | ✅ v0.3.3 |
 | Mélangeur audio (06) : toutes les caméras + micro du PC + son du PC, faders, M/S (PFL), gain, passe-haut, gate, égaliseur 4 bandes, compresseur, panoramique, décalage A/V, routage, Console fixe / AFV, limiteur, LUFS M/S/I, AAC stéréo vers enregistrement et direct | ✅ v0.3.4 |
 | Médias & playlists (10) : bibliothèque vidéos / sons / images avec vignettes animées, lecteur (lecture, pause, ±10 s, barre de position), « Lancer à l'antenne », playlist du projet (ordre, enchaînement automatique, boucle, transition AUTO vers une caméra à la fin), son des vidéos et des MP3 dans le mélangeur (suit l'image ou indépendant), médias gardés dans le projet | ✅ v0.3.5 |
+| Titres & habillage (05) : 6 modèles (lower third, breaking news, texte défilant, heure, compte à rebours, générique), taille nom / fonction, 5 couleurs, opacité du fond, position, animation (volet, fondu, coupe), durée, aperçu animé sur PVW, données rapides PVW / Antenne, import CSV, export / import de modèle .zutitle | ✅ v0.3.6 |
 | Scènes, couches, PiP, éditeur | à faire |
 | Titres animés, données rapides | à faire |
 | Sources, QR, appairage, rôles | à faire |

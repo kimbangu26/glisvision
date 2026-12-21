@@ -1,4 +1,4 @@
-﻿; Installateur de Zu Régie v0.3.5 (Inno Setup 6).
+﻿; Installateur de Zu Régie v0.3.6 (Inno Setup 6).
 ; Compilation : ISCC.exe /DBuildDir=<dossier de zu_regie.exe> zu-regie.iss
 ; - installe dans Program Files\Zu\Régie, raccourcis menu Démarrer et bureau ;
 ; - ouvre le pare-feu Windows (réseaux privés) en UDP 7401 et 7403 pour zu_regie.exe ;
@@ -7,7 +7,7 @@
 #ifndef BuildDir
   #define BuildDir "..\..\..\..\build-regie"
 #endif
-#define AppVersion "0.3.5"
+#define AppVersion "0.3.6"
 
 [Setup]
 AppId={{6E1B5D0A-2C7F-4E0B-9A51-5A3F2D7C9B10}

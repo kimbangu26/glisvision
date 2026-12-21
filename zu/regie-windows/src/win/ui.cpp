@@ -92,6 +92,29 @@ void Ui::textBlock(const std::wstring& s, D2D1_RECT_F r, Font f, Color c) {
     fmt->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
 }
 
+IDWriteTextFormat* Ui::sized(float size, bool bold) {
+    const int key = int(size * 2) * 2 + (bold ? 1 : 0);
+    auto& f = sized_[key];
+    if (!f) {
+        if (FAILED(dwrite_->CreateTextFormat(L"Segoe UI", nullptr, bold ? DWRITE_FONT_WEIGHT_BOLD : DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL,
+                                             DWRITE_FONT_STRETCH_NORMAL, size, L"fr-FR", &f))) return format(Font::Huge);
+        f->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+        f->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+    }
+    return f.Get();
+}
+void Ui::textSized(const std::wstring& s, D2D1_RECT_F r, float size, bool bold, Color c, Align a) {
+    auto* fmt = sized(size, bold);
+    fmt->SetTextAlignment(a == Align::Left ? DWRITE_TEXT_ALIGNMENT_LEADING : a == Align::Center ? DWRITE_TEXT_ALIGNMENT_CENTER : DWRITE_TEXT_ALIGNMENT_TRAILING);
+    rt_->DrawText(s.c_str(), UINT32(s.size()), fmt, r, brush(c), D2D1_DRAW_TEXT_OPTIONS_CLIP);
+}
+float Ui::measureSized(const std::wstring& s, float size, bool bold) {
+    ComPtr<IDWriteTextLayout> l;
+    if (FAILED(dwrite_->CreateTextLayout(s.c_str(), UINT32(s.size()), sized(size, bold), 100000.f, 400.f, &l))) return 0;
+    DWRITE_TEXT_METRICS m{};
+    l->GetMetrics(&m);
+    return m.widthIncludingTrailingWhitespace;
+}
 float Ui::measure(const std::wstring& s, Font f) {
     ComPtr<IDWriteTextLayout> l;
     if (FAILED(dwrite_->CreateTextLayout(s.c_str(), UINT32(s.size()), format(f), 10000.f, 200.f, &l))) return 0;

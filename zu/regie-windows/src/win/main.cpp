@@ -16,6 +16,7 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
+#include <cwctype>
 #include <fstream>
 #include <map>
 #include <memory>
@@ -169,6 +170,8 @@ struct Settings {
     bool pro = false;
     std::wstring project = L"Ma production";
     std::wstring titleName = L"Nom de l'intervenant", titleRole = L"Fonction";
+    // style du titre (maquette 05) : modèle, couleur, tailles (px à l'antenne), opacité du fond, position, animation
+    int tStyle = 0, tColor = 0, tNameSz = 72, tRoleSz = 46, tBg = 88, tPos = 0, tAnim = 0, tCount = 300;
     std::wstring logoPath, logoText = L"GLIS VISION";
     int autoMs = 800, trans = kFade, holdS = 0;
     bool afv = true;                 // le son suit la source à l'antenne ; sinon source fixe (console)
@@ -213,6 +216,14 @@ struct Settings {
             else if (k == "projet") project = v;
             else if (k == "titre_nom") titleName = v;
             else if (k == "titre_fonction") titleRole = v;
+            else if (k == "titre_style") tStyle = std::clamp(_wtoi(v.c_str()), 0, 5);
+            else if (k == "titre_couleur") tColor = std::clamp(_wtoi(v.c_str()), 0, 4);
+            else if (k == "titre_taille_nom") tNameSz = std::clamp(_wtoi(v.c_str()), 24, 160);
+            else if (k == "titre_taille_fonction") tRoleSz = std::clamp(_wtoi(v.c_str()), 16, 120);
+            else if (k == "titre_fond") tBg = std::clamp(_wtoi(v.c_str()), 0, 100);
+            else if (k == "titre_position") tPos = std::clamp(_wtoi(v.c_str()), 0, 2);
+            else if (k == "titre_animation") tAnim = std::clamp(_wtoi(v.c_str()), 0, 2);
+            else if (k == "titre_rebours") tCount = std::clamp(_wtoi(v.c_str()), 10, 36000);
             else if (k == "logo") logoPath = v;
             else if (k == "logo_texte") logoText = v;
             else if (k == "auto_ms") autoMs = std::clamp(_wtoi(v.c_str()), 200, 5000);
@@ -249,6 +260,8 @@ struct Settings {
           << "projet=" << narrow(project) << "\n"
           << "titre_nom=" << narrow(titleName) << "\n"
           << "titre_fonction=" << narrow(titleRole) << "\n"
+          << "titre_style=" << tStyle << "\ntitre_couleur=" << tColor << "\ntitre_taille_nom=" << tNameSz << "\ntitre_taille_fonction=" << tRoleSz
+          << "\ntitre_fond=" << tBg << "\ntitre_position=" << tPos << "\ntitre_animation=" << tAnim << "\ntitre_rebours=" << tCount << "\n"
           << "logo=" << narrow(logoPath) << "\n"
           << "logo_texte=" << narrow(logoText) << "\n"
           << "auto_ms=" << autoMs << "\n"
@@ -712,7 +725,7 @@ HWND createWindow() {
     RegisterClassW(&wc);
     RECT r{0, 0, W * 2 / 3, H * 2 / 3};
     AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
-    return CreateWindowExW(WS_EX_ACCEPTFILES, L"ZuRegie", L"Zu Régie v0.3.5", WS_OVERLAPPEDWINDOW | WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT,
+    return CreateWindowExW(WS_EX_ACCEPTFILES, L"ZuRegie", L"Zu Régie v0.3.6", WS_OVERLAPPEDWINDOW | WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT,
                            r.right - r.left, r.bottom - r.top, nullptr, nullptr, wc.hInstance, nullptr);
 }
 
@@ -1199,6 +1212,30 @@ RECT plOpt(int k) { return RECT{1426, 656 + k * 40, 1890, 692 + k * 40}; }   // 
 const RECT kDPlEnd{1426, 790, 1890, 834};
 const RECT kDSound{1426, 880, 1890, 924};
 
+// --- écran Titres & habillage (maquette 05)
+const RECT kTitBtn{816, 12, 940, 48};      // bouton « Titres » dans la barre de la régie
+const RECT kTImport{1060, 14, 1318, 62}, kTExport{1328, 14, 1450, 62}, kTPvw{1460, 14, 1660, 62}, kTAir{1670, 14, 1906, 62};
+const RECT kTLib{12, 84, 386, 1068};
+RECT tplTile(int i) { return RECT{28 + (i % 2) * 180, 130 + (i / 2) * 170, 196 + (i % 2) * 180, 230 + (i / 2) * 170}; }
+const RECT kTCard{398, 84, 1514, 786};
+const RECT kTPrev{418, 100, 1494, 705};
+const RECT kTPlay{418, 722, 618, 768};
+const RECT kTLine{636, 738, 1000, 752};
+const RECT kTData{398, 798, 1514, 1068};
+const RECT kTCsv{1330, 806, 1496, 846}, kTAddRow{1170, 806, 1320, 846};
+constexpr int kTRows = 5;
+RECT tdName(int i) { return RECT{416, 880 + i * 38, 800, 914 + i * 38}; }
+RECT tdRole(int i) { return RECT{808, 880 + i * 38, 1300, 914 + i * 38}; }
+RECT tdPvw(int i) { return RECT{1308, 880 + i * 38, 1392, 914 + i * 38}; }
+RECT tdAir(int i) { return RECT{1400, 880 + i * 38, 1496, 914 + i * 38}; }
+const RECT kTStyle{1526, 84, 1908, 1068};
+const RECT kTNameSz{1544, 178, 1712, 222}, kTRoleSz{1726, 178, 1890, 222};
+RECT tSwatch(int k) { return RECT{1544 + k * 54, 266, 1588 + k * 54, 310}; }
+const RECT kTBgBtn{1544, 362, 1712, 406}, kTPosBtn{1726, 362, 1890, 406};
+const RECT kTAnimBtn{1544, 456, 1712, 500}, kTHoldBtn{1726, 456, 1890, 500};
+const RECT kTCountBtn{1544, 550, 1890, 594};
+const RECT kTName{1544, 652, 1890, 696}, kTRole{1544, 736, 1890, 780};
+
 struct PendView { std::string key, ip, caps, stat; std::wstring model, cam; int count = 0; };
 
 double cpuPercent() {   // charge du processeur depuis l'appel précédent
@@ -1254,7 +1291,7 @@ int main(int argc, char** argv) {
 
     GpuContext gpu;
     if (!gpu.init(opt.adapter)) return fatal(L"Aucun GPU Direct3D 11 avec décodage vidéo.");
-    std::printf("Zu Régie v0.3.5 — GPU : %s\n", gpu.adapterName.c_str());
+    std::printf("Zu Régie v0.3.6 — GPU : %s\n", gpu.adapterName.c_str());
     Compositor comp;
     if (!comp.init(gpu, W, H)) return fatal(L"Initialisation du compositeur impossible.");
     auto uiTex = comp.createBgra(), mixA = comp.createBgra(), mixB = comp.createBgra(), titleTex = comp.createBgra(),
@@ -1565,6 +1602,181 @@ int main(int argc, char** argv) {
         std::printf("[playlist] %d : %s\n", k + 1, narrow(cs[size_t(i)].name).c_str());
         return true;
     };
+    // ------------------------------------------------ titres & habillage (maquette 05)
+    bool titView = false;
+    auto prevT0 = std::chrono::steady_clock::now() - std::chrono::hours(1);   // « Lire l'animation » de l'aperçu
+    static const wchar_t* kTStyleNames[6] = {L"Lower third", L"Breaking News", L"Texte défilant", L"Heure", L"Compte à rebours", L"Générique"};
+    static const Color kTColors[5] = {{0.79f, 0.06f, 0.2f, 1}, {0.06f, 0.1f, 0.24f, 1}, {0.83f, 0.64f, 0.12f, 1}, {0.05f, 0.5f, 0.3f, 1}, {0.95f, 0.95f, 0.96f, 1}};
+    auto tInk = [&](int c) { return c == 2 || c == 4 ? Color{0.06f, 0.07f, 0.09f, 1} : Color{1, 1, 1, 1}; };
+    auto titleLive = [&] { return cfg.tStyle >= 2 && cfg.tStyle <= 4; };   // contenu qui bouge : redessiné à chaque image
+    // Dessine le titre du projet dans titleUi (image 1920x1080 transparente). t = secondes depuis l'entrée.
+    auto renderTitle = [&](double t) {
+        Ui& u = titleUi;
+        u.begin();
+        u.clear(Color{0, 0, 0, 0});
+        const Color band = kTColors[cfg.tColor], ink = tInk(cfg.tColor);
+        const Color under{0.07f, 0.075f, 0.09f, float(cfg.tBg) / 100.f};
+        const float ns = float(cfg.tNameSz), rs = float(cfg.tRoleSz);
+        const float hn = ns * 1.7f, hr = cfg.titleRole.empty() ? 0.f : rs * 2.f;
+        const float fw = float(W), fh = float(H);
+        auto place = [&](float w, float h, float& x, float& y) {   // position choisie : bas gauche, bas centre, haut gauche
+            x = cfg.tPos == 1 ? (fw - w) / 2 : 120.f;
+            y = cfg.tPos == 2 ? 110.f : fh - 120.f - h;
+        };
+        switch (cfg.tStyle) {
+        case 1: {   // Breaking News : bandeau sur toute la largeur, étiquette à gauche
+            const float y = cfg.tPos == 2 ? 110.f : fh - 110.f - hn - hr;
+            const std::wstring tag = L"INFO";
+            const float tw = u.measureSized(tag, ns * 0.8f, true) + 60;
+            u.fill(rf(0, y, fw, y + hn), Color{0.97f, 0.97f, 0.98f, 1});
+            u.fill(rf(0, y, 80 + tw, y + hn), band);
+            u.textSized(tag, rf(40, y, 80 + tw, y + hn), ns * 0.8f, true, ink, Align::Center);
+            u.textSized(cfg.titleName, rf(110 + tw, y, fw - 60, y + hn), ns, true, Color{0.06f, 0.07f, 0.09f, 1});
+            if (hr > 0) {
+                u.fill(rf(0, y + hn, fw, y + hn + hr), under);
+                u.textSized(cfg.titleRole, rf(110 + tw, y + hn, fw - 60, y + hn + hr), rs, false, colors::text);
+            }
+            break;
+        }
+        case 2: {   // Texte défilant : bande en bas, étiquette fixe, texte qui défile de droite à gauche
+            const float h = rs * 2.1f;
+            const float y = cfg.tPos == 2 ? 80.f : fh - 70.f - h;
+            u.fill(rf(0, y, fw, y + h), under);
+            const std::wstring tag = cfg.titleRole.empty() ? L"INFOS" : cfg.titleRole;
+            const float tw = u.measureSized(tag, rs * 0.9f, true) + 60;
+            const std::wstring msg = cfg.titleName + L"     •     ";
+            const float mw = std::max(1.f, u.measureSized(msg, rs, false));
+            const float speed = 150.f;   // px/s
+            float x = fw - float(std::fmod(t * speed, double(fw - tw + mw)));
+            for (float xx = x; xx < fw; xx += mw) u.textSized(msg, rf(xx, y, xx + mw + 4, y + h), rs, false, colors::text);
+            u.fill(rf(0, y, tw, y + h), band);
+            u.textSized(tag, rf(0, y, tw, y + h), rs * 0.9f, true, ink, Align::Center);
+            break;
+        }
+        case 3:     // Heure (et lieu)
+        case 4: {   // Compte à rebours
+            std::wstring big;
+            if (cfg.tStyle == 3) {
+                SYSTEMTIME st;
+                GetLocalTime(&st);
+                big = wfmt(L"%02d:%02d:%02d", st.wHour, st.wMinute, st.wSecond);
+            } else {
+                const int left = std::max(0, cfg.tCount - int(t));
+                big = left >= 3600 ? wfmt(L"%d:%02d:%02d", left / 3600, left / 60 % 60, left % 60) : wfmt(L"%02d:%02d", left / 60, left % 60);
+            }
+            const std::wstring small = cfg.tStyle == 3 ? cfg.titleRole : cfg.titleName;
+            const float bw = u.measureSized(big, ns, true) + 70;
+            const float sw = small.empty() ? 0.f : u.measureSized(small, rs * 0.8f, false) + 50;
+            const float w = std::max(bw, sw), h = hn + (small.empty() ? 0.f : rs * 1.6f);
+            float x, y;
+            place(w, h, x, y);
+            if (!small.empty()) {
+                u.fill(rf(x, y, x + w, y + rs * 1.6f), under);
+                u.textSized(small, rf(x + 25, y, x + w - 10, y + rs * 1.6f), rs * 0.8f, false, colors::text);
+            }
+            const float by = y + (small.empty() ? 0.f : rs * 1.6f);
+            u.fill(rf(x, by, x + w, by + hn), band);
+            u.textSized(big, rf(x, by, x + w, by + hn), ns, true, ink, Align::Center);
+            break;
+        }
+        case 5: {   // Générique : plein écran, texte centré
+            u.fill(rf(0, 0, fw, fh), Color{0.03f, 0.035f, 0.05f, float(cfg.tBg) / 100.f});
+            u.fill(rf(fw / 2 - 80, fh / 2 - ns * 1.3f, fw / 2 + 80, fh / 2 - ns * 1.3f + 8), band);
+            u.textSized(cfg.titleName, rf(80, fh / 2 - ns * 1.1f, fw - 80, fh / 2 + ns * 0.5f), ns * 1.3f, true, colors::text, Align::Center);
+            u.textSized(cfg.titleRole, rf(80, fh / 2 + ns * 0.6f, fw - 80, fh / 2 + ns * 0.6f + rs * 1.8f), rs, false, Color{0.8f, 0.82f, 0.86f, 1}, Align::Center);
+            break;
+        }
+        default: {  // Lower third : bandeau couleur (nom) + bande sombre (fonction)
+            const float wn = u.measureSized(cfg.titleName, ns, true), wr = cfg.titleRole.empty() ? 0.f : u.measureSized(cfg.titleRole, rs, false);
+            const float w = std::min(fw - 240, std::max(wn, wr) + 80);
+            float x, y;
+            place(w, hn + hr, x, y);
+            u.fill(rf(x, y, x + w, y + hn), band);
+            u.textSized(cfg.titleName, rf(x + 40, y, x + w - 20, y + hn), ns, true, ink);
+            if (hr > 0) {
+                u.fill(rf(x, y + hn, x + w, y + hn + hr), under);
+                u.textSized(cfg.titleRole, rf(x + 40, y + hn, x + w - 20, y + hn + hr), rs, false, colors::text);
+            }
+        }
+        }
+        u.end();
+    };
+    auto tDir = [&] {   // dossier des modèles de titres
+        const std::wstring d = widen(knownFolder(FOLDERID_Documents)) + L"\\Zu\\Titres";
+        SHCreateDirectoryExW(nullptr, d.c_str(), nullptr);
+        return d;
+    };
+    auto titleKeys = [&](std::ostream& f) {
+        f << "titre_style=" << cfg.tStyle << "\ntitre_couleur=" << cfg.tColor << "\ntitre_taille_nom=" << cfg.tNameSz << "\ntitre_taille_fonction=" << cfg.tRoleSz
+          << "\ntitre_fond=" << cfg.tBg << "\ntitre_position=" << cfg.tPos << "\ntitre_animation=" << cfg.tAnim << "\ntitre_rebours=" << cfg.tCount
+          << "\ntitre_duree=" << cfg.holdS << "\n";
+        for (auto& t : cfg.titles) f << "titre=" << narrow(t.name) << "|" << narrow(t.role) << "\n";
+    };
+    // Lit un fichier texte UTF-8 (avec ou sans BOM), ligne par ligne.
+    auto readLines = [](const std::wstring& path) {
+        std::vector<std::wstring> out;
+        std::ifstream f(path.c_str(), std::ios::binary);
+        std::string l;
+        bool first = true;
+        while (std::getline(f, l)) {
+            if (first && l.size() >= 3 && l.compare(0, 3, "\xEF\xBB\xBF") == 0) l.erase(0, 3);
+            first = false;
+            if (!l.empty() && l.back() == '\r') l.pop_back();
+            out.push_back(widen(l));
+        }
+        return out;
+    };
+    auto importTitleModel = [&](const std::wstring& path) {
+        std::vector<QuickTitle> rows;
+        for (auto& l : readLines(path)) {
+            const auto eq = l.find(L'=');
+            if (eq == std::wstring::npos) continue;
+            const std::wstring k = l.substr(0, eq), v = l.substr(eq + 1);
+            const int iv = _wtoi(v.c_str());
+            if (k == L"titre_style") cfg.tStyle = std::clamp(iv, 0, 5);
+            else if (k == L"titre_couleur") cfg.tColor = std::clamp(iv, 0, 4);
+            else if (k == L"titre_taille_nom") cfg.tNameSz = std::clamp(iv, 24, 160);
+            else if (k == L"titre_taille_fonction") cfg.tRoleSz = std::clamp(iv, 16, 120);
+            else if (k == L"titre_fond") cfg.tBg = std::clamp(iv, 0, 100);
+            else if (k == L"titre_position") cfg.tPos = std::clamp(iv, 0, 2);
+            else if (k == L"titre_animation") cfg.tAnim = std::clamp(iv, 0, 2);
+            else if (k == L"titre_rebours") cfg.tCount = std::clamp(iv, 10, 36000);
+            else if (k == L"titre_duree") cfg.holdS = std::clamp(iv, 0, 600);
+            else if (k == L"titre") {
+                const auto bar = v.find(L'|');
+                rows.push_back({v.substr(0, bar), bar == std::wstring::npos ? L"" : v.substr(bar + 1)});
+            }
+        }
+        if (!rows.empty()) { if (rows.size() > 7) rows.resize(7); cfg.titles = rows; }
+        cfg.save();
+        titleDirty = true;
+    };
+    // CSV : « nom ; fonction » (séparateur ; , ou tabulation), une ligne d'en-tête « nom » est ignorée.
+    auto importCsv = [&](const std::wstring& path) {
+        std::vector<QuickTitle> rows;
+        for (auto& l : readLines(path)) {
+            if (l.empty()) continue;
+            size_t sep = l.find(L';');
+            if (sep == std::wstring::npos) sep = l.find(L'\t');
+            if (sep == std::wstring::npos) sep = l.find(L',');
+            auto clean = [](std::wstring s) {
+                while (!s.empty() && (s.front() == L' ' || s.front() == L'"')) s.erase(0, 1);
+                while (!s.empty() && (s.back() == L' ' || s.back() == L'"')) s.pop_back();
+                return s;
+            };
+            const std::wstring a = clean(l.substr(0, sep)), b = sep == std::wstring::npos ? L"" : clean(l.substr(sep + 1));
+            std::wstring low = a;
+            for (auto& ch : low) ch = wchar_t(towlower(ch));
+            if (rows.empty() && (low == L"nom" || low == L"name")) continue;
+            rows.push_back({a.substr(0, 60), b.substr(0, 60)});
+            if (rows.size() == 7) break;
+        }
+        if (rows.empty()) { say(L"CSV vide ou illisible"); return; }
+        cfg.titles = rows;
+        cfg.save();
+        say(std::to_wstring(rows.size()) + L" titres importés");
+    };
+
 
     auto autoPvw = [&] { startTransition(pvw, cfg.trans, cfg.autoMs); };
     auto cut = [&] {   // Pro : échange PREVIEW et PROGRAM
@@ -2146,7 +2358,7 @@ int main(int argc, char** argv) {
                 ui.text(L"ZU", rf(38, 0, 120, 84), Font::Title, colors::text);
                 ui.text(L"Régie vidéo multicaméra", rf(124, 0, 700, 84), Font::Body, colors::dim);
                 if (std::chrono::steady_clock::now() < statusUntil) ui.text(status, rf(620, 0, 1240, 84), Font::Small, amber, Align::Center);
-                ui.text(L"v0.3.5 · " + hw.windows + L" · " + hw.host, rf(1100, 0, 1680, 84), Font::Mono, colors::dim, Align::Right);
+                ui.text(L"v0.3.6 · " + hw.windows + L" · " + hw.host, rf(1100, 0, 1680, 84), Font::Mono, colors::dim, Align::Right);
                 button(kHFr, L"FR", btn, colors::text);
                 button(kHGear, L"⚙", btn, colors::text, Font::Large);
                 ui.fill(rf(0, 84, W, 85), line);
@@ -2307,6 +2519,98 @@ int main(int argc, char** argv) {
         };
         if (!gEvents.empty()) chromeDirty = true;
         for (const Ev& e : std::exchange(gEvents, {})) {
+            if (titView) {   // ------------------------------------------------ écran Titres & habillage
+                if (e.type == Ev::Drop || e.type == Ev::Move || e.type == Ev::Up) continue;
+                if (e.type == Ev::Char) {
+                    std::wstring* s = focusText();
+                    if (!s) continue;
+                    if (e.code == 8) { if (!s->empty()) s->pop_back(); }
+                    else if (e.code == 22) { const std::wstring c = clipboardText(); for (wchar_t ch : c) if (ch >= 32 && s->size() < 60) s->push_back(ch); }
+                    else if (e.code == 13 || e.code == 27 || e.code == 9) { focus = 0; cfg.save(); }
+                    else if (e.code >= 32 && s->size() < 60) s->push_back(wchar_t(e.code));
+                    titleDirty = true;
+                    continue;
+                }
+                if (e.type == Ev::Key) {
+                    if (focus) continue;
+                    if (e.code == VK_ESCAPE) { titView = false; chromeDirty = true; }
+                    else if (e.code == 'T' && e.ctrl) setTitle(!titleOn);
+                    continue;
+                }
+                if (e.type != Ev::Down) continue;
+                const int x = e.x, y = e.y;
+                if (focus) { focus = 0; cfg.save(); }
+                auto changed = [&] { cfg.save(); titleDirty = true; };
+                if (inside(kSBack, x, y)) { titView = false; chromeDirty = true; continue; }
+                if (inside(kTAir, x, y)) { setTitle(!titleOn); continue; }
+                if (inside(kTPvw, x, y)) {
+                    if (cfg.pro) { pendingTitle = 1; say(L"Le titre entrera à l'antenne avec la PREVIEW (CUT / AUTO)"); }
+                    else say(L"Mode Simple : pas de PREVIEW, utilisez « Afficher à l'antenne »");
+                    continue;
+                }
+                if (inside(kTExport, x, y)) {
+                    const std::wstring p = tDir() + L"\\" + (cfg.project.empty() ? std::wstring(L"Titres") : cfg.project) + L".zutitle";
+                    std::ofstream f(p.c_str(), std::ios::binary);
+                    titleKeys(f);
+                    say(f ? L"Modèle exporté : Documents\\Zu\\Titres\\" + p.substr(p.find_last_of(L'\\') + 1) : L"Export impossible");
+                    continue;
+                }
+                if (inside(kTImport, x, y)) {
+                    const std::wstring f = pickFile(hwnd, L"Modèle de titres Zu (*.zutitle)\0*.zutitle\0Tous les fichiers\0*.*\0", L"Importer un modèle de titres");
+                    if (!f.empty()) { importTitleModel(f); say(L"Modèle importé"); }
+                    continue;
+                }
+                if (inside(kTCsv, x, y)) {
+                    const std::wstring f = pickFile(hwnd, L"Tableau CSV (nom ; fonction)\0*.csv;*.txt\0Tous les fichiers\0*.*\0", L"Importer des titres (CSV)");
+                    if (!f.empty()) importCsv(f);
+                    continue;
+                }
+                if (inside(kTAddRow, x, y)) {
+                    if (cfg.titles.size() < size_t(kTRows)) { cfg.titles.push_back({L"Nom", L"Fonction"}); cfg.save(); }
+                    else say(L"5 lignes au plus ici (importez un CSV pour en remplacer la liste)");
+                    continue;
+                }
+                bool done = false;
+                for (int k = 0; k < 6; ++k)
+                    if (inside(tplTile(k), x, y)) { cfg.tStyle = k; changed(); prevT0 = std::chrono::steady_clock::now(); done = true; }
+                if (done) continue;
+                if (inside(kTPlay, x, y)) { prevT0 = std::chrono::steady_clock::now(); titleDirty = true; continue; }
+                for (int i = 0; i < int(cfg.titles.size()) && i < kTRows; ++i) {
+                    if (inside(tdName(i), x, y)) { focus = 10 + i * 2; done = true; }
+                    else if (inside(tdRole(i), x, y)) { focus = 11 + i * 2; done = true; }
+                    else if (inside(tdPvw(i), x, y) || inside(tdAir(i), x, y)) {
+                        cfg.titleName = cfg.titles[size_t(i)].name;
+                        cfg.titleRole = cfg.titles[size_t(i)].role;
+                        changed();
+                        if (inside(tdAir(i), x, y)) { titleOn = false; titleA = 0; setTitle(true); }
+                        else prevT0 = std::chrono::steady_clock::now();
+                        done = true;
+                    }
+                }
+                if (done) continue;
+                // style
+                auto step = [&](const RECT& r, int& v, int d, int lo, int hi) {
+                    if (x < (r.left + r.right) / 2) v -= d; else v += d;
+                    v = std::clamp(v, lo, hi);
+                    changed();
+                };
+                if (inside(kTNameSz, x, y)) { step(kTNameSz, cfg.tNameSz, 4, 24, 160); continue; }
+                if (inside(kTRoleSz, x, y)) { step(kTRoleSz, cfg.tRoleSz, 2, 16, 120); continue; }
+                for (int k = 0; k < 5; ++k) if (inside(tSwatch(k), x, y)) { cfg.tColor = k; changed(); done = true; }
+                if (done) continue;
+                if (inside(kTBgBtn, x, y)) { static const int v[] = {100, 88, 75, 60, 40, 0}; int i = 0; while (i < 6 && v[i] != cfg.tBg) ++i; cfg.tBg = v[(i + 1) % 6]; changed(); continue; }
+                if (inside(kTPosBtn, x, y)) { cfg.tPos = (cfg.tPos + 1) % 3; changed(); continue; }
+                if (inside(kTAnimBtn, x, y)) { cfg.tAnim = (cfg.tAnim + 1) % 3; changed(); prevT0 = std::chrono::steady_clock::now(); continue; }
+                if (inside(kTHoldBtn, x, y)) { static const int v[] = {0, 5, 8, 15, 30}; int i = 0; while (i < 5 && v[i] != cfg.holdS) ++i; cfg.holdS = v[(i + 1) % 5]; changed(); continue; }
+                if (cfg.tStyle == 4 && inside(kTCountBtn, x, y)) {
+                    static const int v[] = {60, 120, 300, 600, 900, 1800, 3600};
+                    int i = 0; while (i < 7 && v[i] != cfg.tCount) ++i;
+                    cfg.tCount = v[(i + 1) % 7]; changed(); continue;
+                }
+                if (inside(kTName, x, y)) { focus = 1; continue; }
+                if (inside(kTRole, x, y)) { focus = 2; continue; }
+                continue;
+            }
             if (medView) {   // ------------------------------------------------ écran Médias & playlists
                 if (e.type == Ev::Drop) { if (!addMediaFile(gpu, reg, e.file)) say(L"Média illisible"); continue; }
                 if (e.type == Ev::Char || e.type == Ev::Move || e.type == Ev::Up) continue;
@@ -2672,6 +2976,7 @@ int main(int argc, char** argv) {
                 if (inside(kHomeBtn, x, y)) { goHome(); if (home) break; continue; }
                 if (inside(kSrcBtn, x, y)) { srcView = true; focus = 0; chromeDirty = true; continue; }
                 if (inside(kMedBtn, x, y)) { medView = true; focus = 0; chromeDirty = true; continue; }
+                if (inside(kTitBtn, x, y)) { titView = true; focus = 0; chromeDirty = true; titleDirty = true; continue; }
                 if (cfg.pro && inside(RECT{1432, 12, 1564, 48}, x, y)) { outView = true; focus = 0; chromeDirty = true; scanHistory(); continue; }
                 if (inside(kModeSimple, x, y)) { cfg.pro = false; cfg.save(); continue; }
                 if (inside(kModePro, x, y)) { cfg.pro = true; cfg.save(); continue; }
@@ -2839,19 +3144,10 @@ int main(int argc, char** argv) {
         mark(2);
         gStage = 3;
         // --- titre (bas de l'image, bandeau rouge + fonction) et logo texte : redessinés quand le texte change
+        if (titleLive() && (titleA > 0 || titView)) titleDirty = true;   // heure, compte à rebours, texte défilant
         if (titleDirty) {
-            titleUi.begin();
-            titleUi.clear(Color{0, 0, 0, 0});
-            const float L = 120, top = 740;
-            const float wn = titleUi.measure(cfg.titleName, Font::Huge), wr = titleUi.measure(cfg.titleRole, Font::Sub);
-            const float w = std::min(1500.f, std::max(wn, wr) + 80);
-            titleUi.fill(rf(L, top, L + w, top + 124), ui_colors::crimson);
-            titleUi.text(cfg.titleName, rf(L + 40, top, L + w - 20, top + 124), Font::Huge, colors::text);
-            if (!cfg.titleRole.empty()) {
-                titleUi.fill(rf(L, top + 124, L + w, top + 220), Color{0.07f, 0.075f, 0.09f, 0.92f});
-                titleUi.text(cfg.titleRole, rf(L + 40, top + 124, L + w - 20, top + 220), Font::Sub, colors::text);
-            }
-            titleUi.end();
+            const auto ref = titleOn ? titleSince : prevT0;
+            renderTitle(std::max(0.0, std::chrono::duration<double>(std::chrono::steady_clock::now() - ref).count()));
             titleDirty = false;
         }
         if (badgeDirty) {
@@ -2868,7 +3164,7 @@ int main(int argc, char** argv) {
         if (titleOn && cfg.holdS > 0 && std::chrono::steady_clock::now() - titleSince > std::chrono::seconds(cfg.holdS)) titleOn = false;
         const bool hasLogo = logo.texture || !cfg.logoText.empty();
         logoA = std::clamp(logoA + (logoOn && hasLogo ? 0.2f : -0.2f), 0.f, 1.f);
-        titleA = std::clamp(titleA + (titleOn ? 0.12f : -0.2f), 0.f, 1.f);
+        titleA = std::clamp(titleA + (cfg.tAnim == 2 ? (titleOn ? 1.f : -1.f) : (titleOn ? 0.12f : -0.2f)), 0.f, 1.f);
         ftbA = std::clamp(ftbA + (ftb ? 1.f : -1.f) / float(std::max(1, cfg.autoMs * kFps / 1000)), 0.f, 1.f);
 
         mark(3);
@@ -2917,7 +3213,7 @@ int main(int argc, char** argv) {
             }
         }
         if (titleA > 0) {   // entrée : volet de gauche à droite + fondu
-            const float e = titleOn ? std::min(1.f, titleA * 1.2f) : 1.f;
+            const float e = titleOn && cfg.tAnim == 0 ? std::min(1.f, titleA * 1.2f) : 1.f;
             const int wx = std::max(1, int(float(W) * e));
             quad.draw(titleTex.Get(), comp.program(), RECT{0, 0, wx, H}, titleA, 0, 0, e, 1);
         }
@@ -2986,6 +3282,172 @@ int main(int argc, char** argv) {
 
         mark(5);
         gStage = 6;
+        if (titView) {   // ================================================ TITRES & HABILLAGE (maquette 05)
+            const double pt = std::chrono::duration<double>(std::chrono::steady_clock::now() - prevT0).count();
+            const double hold = cfg.holdS > 0 ? double(cfg.holdS) : 3.0;
+            const double entry = cfg.tAnim == 2 ? 0.0 : 0.6, exitS = cfg.tAnim == 2 ? 0.0 : 0.4;
+            const bool previewAnim = !titleOn && pt < entry + hold + exitS + 0.5;
+            {
+                ui.begin();
+                ui.clear(Color{0.035f, 0.04f, 0.05f, 1.f});
+                ui.fill(rf(0, 0, W, 76), Color{0.055f, 0.06f, 0.07f});
+                ui.fill(rf(0, 75, W, 76), line);
+                button(kSBack, L"← Régie", btn, colors::text);
+                ui.text(L"Titres & habillage", rf(168, 0, 460, 76), Font::Normal, colors::text);
+                if (std::chrono::steady_clock::now() < statusUntil) ui.text(status, rf(470, 0, 1050, 76), Font::Small, amber, Align::Center);
+                button(kTImport, L"Importer un modèle", btn, colors::text);
+                button(kTExport, L"Exporter", btn, colors::text);
+                const bool pend = pendingTitle == 1;
+                button(kTPvw, pend ? L"En PVW ✓" : L"Afficher en PVW", pend ? greenDeep : Color{0.1f, 0.55f, 0.3f}, colors::text, Font::Button, green);
+                button(kTAir, titleOn ? L"Retirer de l'antenne" : L"Afficher à l'antenne", titleOn ? redDeep : Color{0.86f, 0.2f, 0.22f}, colors::text, Font::Button, red);
+
+                // ---- bibliothèque de modèles
+                card(kTLib);
+                label(L"BIBLIOTHÈQUE DE MODÈLES", 28, 96, 340);
+                for (int k = 0; k < 6; ++k) {
+                    const RECT r = tplTile(k);
+                    const bool sel = cfg.tStyle == k;
+                    ui.fill(rf(float(r.left) - 6, float(r.top) - 6, float(r.right) + 6, float(r.bottom) + 46), sel ? Color{0.08f, 0.13f, 0.25f} : Color{0.07f, 0.075f, 0.09f}, 10);
+                    ui.frame(rf(float(r.left) - 6, float(r.top) - 6, float(r.right) + 6, float(r.bottom) + 46), sel ? blue : line, sel ? 2.f : 1.f, 10);
+                    const float L = float(r.left), T = float(r.top), R = float(r.right), B = float(r.bottom);
+                    const Color bandC = kTColors[cfg.tColor];
+                    ui.fill(rf(L, T, R, B), Color{0.16f, 0.17f, 0.2f}, 6);
+                    switch (k) {
+                    case 0: ui.fill(rf(L + 12, B - 42, L + 110, B - 28), bandC); ui.fill(rf(L + 12, B - 28, L + 92, B - 20), Color{0.05f, 0.05f, 0.06f}); break;
+                    case 1: ui.fill(rf(L, B - 40, R, B - 24), Color{0.95f, 0.95f, 0.96f}); ui.fill(rf(L, B - 40, L + 40, B - 24), bandC); break;
+                    case 2: ui.fill(rf(L, B - 18, R, B - 6), Color{0.05f, 0.05f, 0.06f}); ui.fill(rf(L + 30, B - 13, R - 20, B - 11), Color{0.5f, 0.6f, 0.9f}); break;
+                    case 3: ui.fill(rf(L + 12, T + 12, L + 80, T + 34), bandC); ui.textSized(L"12:00", rf(L + 12, T + 12, L + 80, T + 34), 15, true, tInk(cfg.tColor), Align::Center); break;
+                    case 4: ui.frame(rf(L + 50, T + 34, R - 50, T + 66), Color{0.9f, 0.9f, 0.92f}, 2, 4); ui.textSized(L"05:00", rf(L + 50, T + 34, R - 50, T + 66), 17, true, colors::text, Align::Center); break;
+                    default: ui.fill(rf(L, T, R, B), Color{0.04f, 0.045f, 0.07f}, 6); ui.fill(rf(L + 40, T + 44, R - 40, T + 54), Color{0.9f, 0.9f, 0.92f}); ui.fill(rf(L + 60, T + 62, R - 60, T + 67), Color{0.5f, 0.5f, 0.55f}); break;
+                    }
+                    ui.text(kTStyleNames[k], rf(L, B + 4, R, B + 40), Font::Body, colors::text);
+                }
+                ui.textBlock(L"Logo de chaîne et filigrane : panneau Couches de la régie (logo image ou texte, toujours au-dessus des titres).", rf(28, 660, 370, 760), Font::Small, colors::dim);
+                ui.textBlock(L"Ctrl+T : afficher / retirer le titre depuis n'importe quel écran.", rf(28, 770, 370, 820), Font::Small, colors::dim);
+
+                // ---- aperçu
+                card(kTCard);
+                ui.fill(rf(kTPrev), Color{0.02f, 0.02f, 0.025f}, 4);
+                button(kTPlay, L"Lire l'animation", btn, colors::text);
+                ui.fill(rf(kTLine), Color{0.12f, 0.13f, 0.16f}, 4);
+                {
+                    const double total = entry + hold + exitS;
+                    const float x0 = float(kTLine.left), x1 = float(kTLine.right);
+                    const float xe = x0 + float(entry / total) * (x1 - x0), xh = x0 + float((entry + hold) / total) * (x1 - x0);
+                    ui.fill(rf(x0, float(kTLine.top), xe, float(kTLine.bottom)), blue, 4);
+                    ui.fill(rf(xh - 2, float(kTLine.top) - 8, xh + 2, float(kTLine.bottom) + 8), amber);
+                    if (previewAnim) {
+                        const float xp = x0 + float(std::min(1.0, pt / total)) * (x1 - x0);
+                        ui.fill(rf(xp - 2, float(kTLine.top) - 10, xp + 2, float(kTLine.bottom) + 10), colors::text);
+                    }
+                }
+                ui.text(wfmt(L"entrée %.1f s · tenue %s · sortie %.1f s", entry, cfg.holdS ? (std::to_wstring(cfg.holdS) + L" s").c_str() : L"∞", exitS),
+                        rf(1010, 722, 1496, 768), Font::Mono, colors::dim, Align::Right);
+
+                // ---- données rapides
+                card(kTData);
+                label(L"DONNÉES RAPIDES — MÊME DESIGN, TEXTE DIFFÉRENT", 416, 812, 700);
+                button(kTAddRow, L"+ Ligne", btn, colors::dim);
+                button(kTCsv, L"Importer CSV", btn, colors::text);
+                label(L"NOM", 416, 852);
+                label(L"FONCTION", 808, 852);
+                for (int i = 0; i < int(cfg.titles.size()) && i < kTRows; ++i) {
+                    const auto& t = cfg.titles[size_t(i)];
+                    const bool cur = t.name == cfg.titleName && t.role == cfg.titleRole;
+                    const bool live = cur && titleOn;
+                    field(tdName(i), t.name, focus == 10 + i * 2, Font::Small);
+                    field(tdRole(i), t.role, focus == 11 + i * 2, Font::Small);
+                    if (cur && focus != 10 + i * 2) ui.frame(rf(tdName(i)), blue, 1.5f, 8);
+                    button(tdPvw(i), L"PVW", cur ? greenDeep : btn, cur ? green : colors::text, Font::Button, cur ? green : line);
+                    button(tdAir(i), L"Antenne", live ? redDeep : btn, live ? red : colors::text, Font::Button, live ? red : line);
+                }
+
+                // ---- style
+                card(kTStyle);
+                label(L"STYLE · " + upper(kTStyleNames[cfg.tStyle]), 1544, 98, 360);
+                const bool big = cfg.tStyle == 3 || cfg.tStyle == 4;
+                ui.text(big ? L"Taille des chiffres" : cfg.tStyle == 2 ? L"Taille étiquette" : L"Taille nom", rf(1544, 148, 1712, 176), Font::Small, colors::dim);
+                ui.text(cfg.tStyle == 2 ? L"Taille texte" : L"Taille fonction", rf(1726, 148, 1890, 176), Font::Small, colors::dim);
+                auto stepper = [&](const RECT& r, const std::wstring& v) {
+                    field(r, L"", false);
+                    ui.text(L"−", rf(float(r.left), float(r.top), float(r.left) + 40, float(r.bottom)), Font::Button, colors::dim, Align::Center);
+                    ui.text(v, rf(r), Font::Body, colors::text, Align::Center);
+                    ui.text(L"+", rf(float(r.right) - 40, float(r.top), float(r.right), float(r.bottom)), Font::Button, colors::dim, Align::Center);
+                };
+                stepper(kTNameSz, std::to_wstring(cfg.tNameSz) + L" px");
+                stepper(kTRoleSz, std::to_wstring(cfg.tRoleSz) + L" px");
+                ui.text(L"Couleur du bandeau", rf(1544, 236, 1890, 264), Font::Small, colors::dim);
+                for (int k = 0; k < 5; ++k) {
+                    const RECT r = tSwatch(k);
+                    ui.fill(rf(r), kTColors[k], 7);
+                    ui.frame(rf(float(r.left) - 3, float(r.top) - 3, float(r.right) + 3, float(r.bottom) + 3), cfg.tColor == k ? colors::text : line, cfg.tColor == k ? 2.5f : 1.f, 9);
+                }
+                static const wchar_t* kPos[3] = {L"Bas gauche", L"Bas centre", L"Haut gauche"};
+                static const wchar_t* kAnim[3] = {L"Volet gauche", L"Fondu", L"Coupe"};
+                ui.text(L"Opacité du fond", rf(1544, 332, 1712, 360), Font::Small, colors::dim);
+                ui.text(L"Position", rf(1726, 332, 1890, 360), Font::Small, colors::dim);
+                field(kTBgBtn, std::to_wstring(cfg.tBg) + L" %", false);
+                field(kTPosBtn, kPos[cfg.tPos], false);
+                ui.text(L"Animation", rf(1544, 426, 1712, 454), Font::Small, colors::dim);
+                ui.text(L"Durée", rf(1726, 426, 1890, 454), Font::Small, colors::dim);
+                field(kTAnimBtn, kAnim[cfg.tAnim], false);
+                field(kTHoldBtn, cfg.holdS ? std::to_wstring(cfg.holdS) + L" s puis sortie" : std::wstring(L"Jusqu'au retrait"), false, Font::Small);
+                if (cfg.tStyle == 4) {
+                    ui.text(L"Compte à rebours depuis", rf(1544, 520, 1890, 548), Font::Small, colors::dim);
+                    field(kTCountBtn, cfg.tCount >= 3600 ? std::to_wstring(cfg.tCount / 3600) + L" h" : std::to_wstring(cfg.tCount / 60) + L" min", false);
+                }
+                const wchar_t* l1 = cfg.tStyle == 2 ? L"Texte qui défile" : cfg.tStyle == 4 ? L"Texte au-dessus (ex. « Début dans »)" : cfg.tStyle == 3 ? L"(non utilisé)" : L"Nom";
+                const wchar_t* l2 = cfg.tStyle == 2 ? L"Étiquette (ex. INFOS)" : cfg.tStyle == 3 ? L"Lieu ou texte au-dessus de l'heure" : cfg.tStyle == 4 ? L"(non utilisé)" : L"Fonction";
+                ui.text(l1, rf(1544, 622, 1890, 650), Font::Small, colors::dim);
+                field(kTName, cfg.titleName, focus == 1, Font::Small);
+                ui.text(l2, rf(1544, 706, 1890, 734), Font::Small, colors::dim);
+                field(kTRole, cfg.titleRole, focus == 2, Font::Small);
+                ui.fill(rf(1544, 812, 1890, 990), Color{0.06f, 0.09f, 0.16f}, 10);
+                ui.frame(rf(1544, 812, 1890, 990), Color{0.15f, 0.25f, 0.45f}, 1.f, 10);
+                ui.textBlock(L"Le titre est une couche de la régie. Une scène peut l'emporter avec elle (bouton « Afficher en PVW » en mode PRO), sinon il reste jusqu'à son retrait ou la fin de sa durée.",
+                             rf(1560, 824, 1880, 984), Font::Small, Color{0.75f, 0.82f, 0.95f, 1});
+                ui.end();
+                ++chromeCount;
+            }
+            gpu.ctx->CopyResource(uiTex.Get(), chromeTex.Get());
+            // aperçu : image de la PREVIEW (PRO) ou du PROGRAM, puis le titre par-dessus
+            const int srcI = n ? std::clamp(cfg.pro ? pvw : pgm, 0, n - 1) : -1;
+            if (srcI >= 0 && tileFrames[size_t(srcI)]) comp.blit(*tileFrames[size_t(srcI)], uiTex.Get(), kTPrev);
+            {
+                float a = 1.f, e = 1.f;
+                if (titleOn) a = titleA;
+                else if (previewAnim) {
+                    if (pt < entry) { e = cfg.tAnim == 0 ? float(pt / entry) : 1.f; a = cfg.tAnim == 1 ? float(pt / entry) : 1.f; }
+                    else if (pt < entry + hold) a = 1.f;
+                    else if (pt < entry + hold + exitS) a = float(1.0 - (pt - entry - hold) / exitS);
+                    else a = 0.f;
+                }
+                const int pw = kTPrev.right - kTPrev.left;
+                if (a > 0.01f) quad.draw(titleTex.Get(), uiTex.Get(), RECT{kTPrev.left, kTPrev.top, kTPrev.left + std::max(1, int(float(pw) * e)), kTPrev.bottom}, a, 0, 0, e, 1);
+                if (logoA > 0 && !logo.texture) quad.draw(badgeTex.Get(), uiTex.Get(), kTPrev, logoA);
+            }
+            over.begin();
+            {
+                const bool live = titleOn;
+                const std::wstring tag = live ? L"À L'ANTENNE" : srcI >= 0 ? (cfg.pro ? L"APERÇU SUR PVW · " : L"APERÇU SUR PGM · ") + cams[size_t(srcI)].name : L"APERÇU";
+                const float w = over.measure(tag, Font::Button) + 24;
+                over.fill(rf(float(kTPrev.left) + 10, float(kTPrev.top) + 10, float(kTPrev.left) + 10 + w, float(kTPrev.top) + 42), live ? red : Color{0, 0, 0, 0.65f}, 5);
+                over.text(tag, rf(float(kTPrev.left) + 10, float(kTPrev.top) + 10, float(kTPrev.left) + 10 + w, float(kTPrev.top) + 42), Font::Button, colors::text, Align::Center);
+            }
+            over.end();
+            {
+                ComPtr<ID3D11Texture2D> back;
+                swap->GetBuffer(0, IID_PPV_ARGS(&back));
+                gpu.ctx->CopyResource(back.Get(), uiTex.Get());
+                swap->Present(1, 0);
+            }
+            if (n) { pgmId = cams[size_t(std::clamp(pgm, 0, n - 1))].id; pvwId = cams[size_t(std::clamp(pvw, 0, n - 1))].id; }
+            mark(7);
+            gStage = 8;
+            perSecond();
+            continue;
+        }
+
         if (medView) {   // ================================================ MÉDIAS & PLAYLISTS (maquette 10)
             const auto lib = medList(cams);
             int si = indexById(cams, selMed);
@@ -3808,8 +4270,9 @@ int main(int argc, char** argv) {
         ui.frame(rf(kSrcBtn), pend.count ? blue : line, 1.5f, 9);
         ui.text(pend.count ? L"Sources  ● " + std::to_wstring(pend.count) : L"Sources", rf(kSrcBtn), Font::Label, pend.count ? colors::text : colors::dim, Align::Center);
         button(kMedBtn, L"Médias", btn, colors::dim, Font::Label);
+        button(kTitBtn, titleOn ? L"Titres ●" : L"Titres", titleOn ? redDeep : btn, titleOn ? colors::text : colors::dim, Font::Label, titleOn ? red : line);
         if (std::chrono::steady_clock::now() < statusUntil)
-            ui.text(status, rf(816, 0, pro ? 1020 : 1280, 60), Font::Small, amber, Align::Center);
+            ui.text(status, rf(948, 0, pro ? 1100 : 1280, 60), Font::Small, amber, Align::Center);
         if (pro) {
             SYSTEMTIME st;
             GetLocalTime(&st);

@@ -1,6 +1,7 @@
 // Habillage de l'interface (texte, panneaux, boutons) dessiné par Direct2D directement sur une surface du GPU.
 // Les images vidéo ne passent jamais par ici : elles sont posées par le processeur vidéo (compositor) ou par Quad.
 #pragma once
+#include <map>
 #include <d2d1_1.h>
 #include <dwrite.h>
 
@@ -43,6 +44,9 @@ public:
     void dot(float x, float y, float radius, Color c);
     float measure(const std::wstring& s, Font f);   // largeur du texte en pixels
     void textBlock(const std::wstring& s, D2D1_RECT_F r, Font f, Color c);   // texte sur plusieurs lignes, en haut à gauche
+    // Texte d'une taille libre (titres incrustés réglables) ; formats gardés en cache par taille.
+    void textSized(const std::wstring& s, D2D1_RECT_F r, float size, bool bold, Color c, Align a = Align::Left);
+    float measureSized(const std::wstring& s, float size, bool bold);
 
 private:
     IDWriteTextFormat* format(Font f);
@@ -54,6 +58,8 @@ private:
     ComPtr<IDWriteFactory> dwrite_;
     ComPtr<IDWriteTextFormat> fonts_[int(Font::Count)];
     ComPtr<IDWriteInlineObject> trimSigns_[int(Font::Count)];
+    IDWriteTextFormat* sized(float size, bool bold);
+    std::map<int, ComPtr<IDWriteTextFormat>> sized_;
 };
 
 // Dessine une texture BGRA (avec opacité) dans un rectangle d'une autre texture BGRA, par un petit shader.
