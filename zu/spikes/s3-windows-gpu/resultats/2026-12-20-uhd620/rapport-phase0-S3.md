@@ -224,6 +224,23 @@ Dans la prise « mesure 3 », la hausse du retard à l'arrivée (+163 ms) est ex
 
 **Autre incident** : lors de la première prise « mesure » (`telephone/mesure1_plantage.log`), la régie s'est arrêtée seule après 45 s. Il n'y a eu ni message, ni événement Windows, ni ligne « Arrêt… ». Le fait ne s'est pas reproduit en trois prises (≈ 10 min). Cause inconnue à ce jour.
 
+### 10.3 Session de 10 minutes sans correcteur de dérive
+
+5 Mb/s, latence SRT 250 ms, téléphone immobile. Fichiers `telephone/session10*`. La régie a fini normalement (code 0) : 18 187 images, 0 erreur de décodage.
+
+| Minute | Retard à l'arrivée moyen (min) | Pic | i/s moyen |
+|---|---|---|---|
+| 0 | 6,0 ms (1) | 136 ms | 29,7 |
+| 1 à 3 | 5,4 à 6,0 ms (4 à 5) | ≤ 53 ms | 30,0 |
+| 4 | 46,6 ms (5) | **1 514 ms** (coupure Wi-Fi) | 34,1 (min 7) |
+| 5 à 8 | 5,9 à 6,9 ms (4 à 5) | ≤ 62 ms | 30,0 |
+| 9 | 7,8 ms (5) | 70 ms | 29,9 |
+
+- **Pas de dérive mesurable** : le retard minimal reste entre 4 et 5 ms et la moyenne passe de 5,4 à 6–8 ms en 10 minutes. La dérive entre les horloges est inférieure à 2 ms en 10 minutes.
+- **Retour immédiat à la normale après une vraie coupure** : à la minute 4, une coupure Wi-Fi de plus d'une seconde (35 pertes TS, 1 615 paquets SRT perdus au total sur la session) a figé l'image. Le retard est revenu à 6 ms dès la minute suivante, alors qu'avant la correction il restait bloqué à +160 à +450 ms.
+- Tampon SRT entre 233 et 245 ms en régime normal ; côté téléphone, encodeur à 27 ms et file d'envoi vide pendant toute la session.
+- L'arrêt inexpliqué du § 10.2 ne s'est pas reproduit.
+
 **Prochaine étape réseau** : tester en 5 GHz ou avec le téléphone près du routeur, pour séparer l'effet du Wi-Fi de celui des réglages.
 
 ## Anomalies à examiner (sans gravité)
