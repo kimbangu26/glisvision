@@ -48,12 +48,13 @@ add_executable(zu_regie WIN32
     src/win/mf_encoder.cpp
     src/win/sources.cpp
     src/win/replay.cpp
-    src/win/remote.cpp)
+    src/win/remote.cpp
+    src/win/intercom.cpp)
 target_compile_definitions(zu_regie PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
 target_include_directories(zu_regie PRIVATE
     ${srt_SOURCE_DIR}/srtcore ${srt_SOURCE_DIR}/common ${srt_BINARY_DIR})
 target_link_libraries(zu_regie PRIVATE zu_s3_common srt_static
-    d3d11 dxgi d2d1 dwrite windowscodecs comdlg32 mfplat mf mfreadwrite ole32 oleaut32 shell32 winmm ws2_32 iphlpapi secur32 crypt32)
+    d3d11 dxgi d2d1 dwrite windowscodecs comdlg32 mfplat mf mfreadwrite ole32 oleaut32 shell32 winmm ws2_32 iphlpapi secur32 crypt32 ncrypt)
 if(NOT MSVC)
     # MinGW / Zig : les GUID viennent de src/win/guids.cpp ; libc++ et runtime liés statiquement.
     target_link_libraries(zu_regie PRIVATE uuid)

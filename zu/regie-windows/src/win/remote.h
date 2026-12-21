@@ -12,6 +12,8 @@
 #include <thread>
 #include <vector>
 #include <atomic>
+#include <condition_variable>
+#include <deque>
 
 namespace zu {
 
@@ -43,6 +45,20 @@ public:
     std::vector<Command> takeCommands();
     std::vector<Client> clients();                                 // vus ces 10 dernières secondes
 
+    // Intercom (bus isolé) : PCM 16 bits, 16 kHz, mono.
+    struct TalkChunk {
+        uint32_t seq = 0;
+        std::string src, name;
+        std::vector<int16_t> pcm;
+        std::chrono::steady_clock::time_point at;
+    };
+    void pushTalk(const std::string& src, const std::string& name, const int16_t* pcm, size_t n, bool fromBrowser = false);
+    std::vector<TalkChunk> takeIncoming();                         // voix des navigateurs, pour le casque de la régie
+    std::vector<std::string> talkers();                            // qui parle en ce moment
+    int listeners();                                               // navigateurs qui écoutent l'intercom
+    void setTalkAllowed(int role, bool on);                        // matrice des permissions « Intercom : parler »
+    bool httpsReady() const;                                       // certificat prêt : https://… disponible
+
 private:
     struct Feed {
         std::vector<uint8_t> bgr;    // 24 bits, lignes serrées
@@ -53,6 +69,7 @@ private:
     };
     void loop();
     void serve(uintptr_t sock, std::string ip);
+    bool handle(void* conn, const std::string& ip, const std::string& req, const std::string& body);
     int roleOf(const std::string& code);
 
     int port_ = 0;
@@ -66,6 +83,12 @@ private:
     std::map<std::string, Feed> feeds_;
     std::vector<Command> cmds_;
     std::map<std::string, Client> clients_;   // clé : ip + rôle
+    bool talk_[4] = {false, false, false, false};
+    uint32_t talkSeq_ = 0;
+    std::deque<TalkChunk> talk_bus_;
+    std::vector<TalkChunk> incoming_;
+    std::map<std::string, std::chrono::steady_clock::time_point> talkers_, listenSeen_;
+    std::condition_variable talkCv_;
 };
 
 }  // namespace zu

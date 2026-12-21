@@ -39,6 +39,7 @@
 #include "live.h"
 #include "mixer.h"
 #include "qr.h"
+#include "intercom.h"
 #include "remote.h"
 #include "sources.h"
 #include "replay.h"
@@ -902,7 +903,7 @@ HWND createWindow() {
     RegisterClassW(&wc);
     RECT r{0, 0, W * 2 / 3, H * 2 / 3};
     AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
-    return CreateWindowExW(WS_EX_ACCEPTFILES, L"ZuRegie", L"Zu Régie v0.3.12", WS_OVERLAPPEDWINDOW | WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT,
+    return CreateWindowExW(WS_EX_ACCEPTFILES, L"ZuRegie", L"Zu Régie v0.3.13", WS_OVERLAPPEDWINDOW | WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT,
                            r.right - r.left, r.bottom - r.top, nullptr, nullptr, wc.hInstance, nullptr);
 }
 
@@ -1602,7 +1603,7 @@ int main(int argc, char** argv) {
 
     GpuContext gpu;
     if (!gpu.init(opt.adapter)) return fatal(L"Aucun GPU Direct3D 11 avec décodage vidéo.");
-    std::printf("Zu Régie v0.3.12 — GPU : %s\n", gpu.adapterName.c_str());
+    std::printf("Zu Régie v0.3.13 — GPU : %s\n", gpu.adapterName.c_str());
     Compositor comp;
     if (!comp.init(gpu, W, H)) return fatal(L"Initialisation du compositeur impossible.");
     auto uiTex = comp.createBgra(), mixA = comp.createBgra(), mixB = comp.createBgra(), titleTex = comp.createBgra(),
@@ -2169,6 +2170,13 @@ int main(int argc, char** argv) {
     std::map<std::string, RemoteFeed> remoteFeeds;
     std::set<std::string> remoteSeen;   // clients déjà annoncés dans le journal
     QrCode remoteQr = qrEncode("http://" + localIp() + ":7480/");
+    // intercom : micro de la régie (bouton maintenu ou touche F9) -> écrans distants ; leurs voix -> casque de la régie
+    Intercom intercom;
+    intercom.onMic = [&](const int16_t* p, size_t k) { remote.pushTalk("regie", "Régie", p, k); };
+    bool icMouse = false;
+    std::set<std::string> icHeard;   // qui parlait à l'image précédente (journal)
+    std::vector<std::string> icTalkers;
+    const RECT kTalkBtn{1190, 1022, 1470, 1064};
     // ------------------------------------------------ scènes composées & éditeur de scène (maquette 04)
     bool viewDirty = true;           // éditeur / supervision : redessiner le décor à la prochaine image
     bool edView = false;
@@ -3059,6 +3067,23 @@ int main(int argc, char** argv) {
             }
             j += "]}";
             remote.setState(std::move(j));
+            for (int r = 0; r < kRoleCount; ++r) remote.setTalkAllowed(r, prefs.perm[8][r] > 0);
+        }
+        // --- intercom (bus isolé) : voix reçues -> casque ; micro de la régie tant que le bouton ou F9 est tenu
+        for (auto& ch : remote.takeIncoming()) intercom.play(ch.src, ch.pcm.data(), ch.pcm.size());
+        {
+            const bool f9 = GetForegroundWindow() == hwnd && GetAsyncKeyState(VK_F9) < 0;
+            if (intercom.talking() != (icMouse || f9)) {
+                intercom.talk(icMouse || f9);
+                if (intercom.talking()) logEvent(L"Intercom : la régie parle (" + std::to_wstring(remote.listeners()) + L" écran(s) à l'écoute)");
+                chromeDirty = true;
+            }
+            icTalkers = remote.talkers();
+            std::set<std::string> now(icTalkers.begin(), icTalkers.end());
+            now.erase("Régie");
+            for (const auto& s : now) if (!icHeard.count(s)) logEvent(L"Intercom : " + widen(s) + L" parle");
+            if (now != icHeard) chromeDirty = true;
+            icHeard = std::move(now);
         }
         const bool proMode = cfg.pro;
         const auto tiles = proMode ? proTiles(n) : simpleTiles(n + 1);
@@ -3428,7 +3453,8 @@ int main(int argc, char** argv) {
                     field(kGRMsg, remoteMsgEdit, remoteMsgFocus);
                     button(kGRSend, L"Envoyer", Color{0.2f, 0.45f, 0.95f}, colors::text, Font::Button, blue);
                     button(kGRClear, L"Effacer", btn, colors::text);
-                    ui.text(L"Les commandes reçues suivent la matrice ci-dessus. Les codes changent à chaque lancement.", rf(360, 1030, 1372, 1060), Font::Small, colors::dim);
+                    ui.text(remote.httpsReady() ? L"Intercom depuis un téléphone : https://" + widen(localIp()) + L":7480 (accepter l'avertissement du certificat)."
+                                                : L"Les commandes reçues suivent la matrice ci-dessus. Les codes changent à chaque lancement.", rf(360, 1030, 1372, 1060), Font::Small, colors::dim);
                 } else {
                 card(kGDev);
                 label(L"APPAREILS AUTORISÉS", 360, 688);
@@ -3495,7 +3521,7 @@ int main(int argc, char** argv) {
                 }
                 case 9: {
                     label(L"À PROPOS & LICENCES", 360, 96);
-                    ui.text(L"Zu Régie v0.3.12", rf(360, 130, 1372, 180), Font::Large, colors::text);
+                    ui.text(L"Zu Régie v0.3.13", rf(360, 130, 1372, 180), Font::Large, colors::text);
                     ui.text(L"GLIS VISION · régie multicaméra : téléphones Android en SRT, PC Windows en régie.", rf(360, 180, 1372, 214), Font::Body, colors::dim);
                     const wchar_t* lic[][2] = {{L"Haivision SRT (libsrt 1.5.4, sans chiffrement)", L"MPL 2.0"}, {L"Microsoft Media Foundation, Direct3D 11, Direct2D, DirectWrite", L"composants de Windows"},
                                                {L"LLVM libc++ (Zig)", L"Apache 2.0 avec exception LLVM"}, {L"Code Zu (muxeur TS, mélangeur, QR, interface)", L"GLIS VISION"}};
@@ -3619,7 +3645,7 @@ int main(int argc, char** argv) {
                 ui.text(L"ZU", rf(38, 0, 120, 84), Font::Title, colors::text);
                 ui.text(L"Régie vidéo multicaméra", rf(124, 0, 700, 84), Font::Body, colors::dim);
                 if (std::chrono::steady_clock::now() < statusUntil) ui.text(status, rf(620, 0, 1240, 84), Font::Small, amber, Align::Center);
-                ui.text(L"v0.3.12 · " + hw.windows + L" · " + hw.host, rf(1100, 0, 1680, 84), Font::Mono, colors::dim, Align::Right);
+                ui.text(L"v0.3.13 · " + hw.windows + L" · " + hw.host, rf(1100, 0, 1680, 84), Font::Mono, colors::dim, Align::Right);
                 button(kHFr, L"FR", btn, colors::text);
                 button(kHGear, L"⚙", btn, colors::text, Font::Large);
                 ui.fill(rf(0, 84, W, 85), line);
@@ -3763,6 +3789,7 @@ int main(int argc, char** argv) {
         };
         if (!gEvents.empty()) chromeDirty = true;
         for (const Ev& e : std::exchange(gEvents, {})) {
+            if (e.type == Ev::Up) icMouse = false;
             if (setView) { settingsEvent(e); continue; }
             if (edView) {   // ------------------------------------------------ éditeur de scène & couches (maquette 04)
                 viewDirty = true;
@@ -4973,7 +5000,7 @@ int main(int argc, char** argv) {
                 } else if (inside(kPMacros, x, y)) {
                     for (int m = 0; m < 3; ++m) if (inside(kMacro[m], x, y)) { if (macRun == m) stopMacro(); else runMacro(m); }
                     if (inside(kMacEdit, x, y)) { macView = true; focus = 0; chromeDirty = true; if (cfg.macros.empty()) cfg.defaultMacros(); }
-                    if (x >= 1100) say(L"Intercom : prochaine version");
+                    if (inside(kTalkBtn, x, y)) icMouse = true;
                 }
             } else if (e.type == Ev::Move && tr.manual) {
                 tr.t = std::clamp(float(x - kPTrack.left) / float(kPTrack.right - kPTrack.left), 0.f, 1.f);
@@ -6496,7 +6523,9 @@ int main(int argc, char** argv) {
                 ui.frame(rf(kMIntercom), Color{0.15f, 0.40f, 0.22f}, 1.5f, 10);
                 label(L"INTERCOM — BUS ISOLÉ", float(kMIntercom.left) + 18, float(kMIntercom.top) - 26);
                 ui.text(L"🔒  Jamais routable vers PROGRAM", rf(float(kMIntercom.left) + 18, float(kMIntercom.top) + 10, float(kMIntercom.right), float(kMIntercom.top) + 48), Font::Button, colors::text);
-                ui.textBlock(L"Micro régie → cadreurs ; push-to-talk des cadreurs → casque régie. Ce bus n'existe pas dans le mélange : il arrive avec l'intercom de Zu Camera.",
+                ui.textBlock(L"Micro de la régie (F9 ou « Parler à TOUS » maintenu) → écrans distants ; « Maintenir pour parler » des écrans distants → casque de la régie. "
+                             L"Rien de ce bus n'entre dans PROGRAM, l'enregistrement ou le direct. " + widen(intercom.micStatus()) + L" · " +
+                             std::to_wstring(remote.listeners()) + L" écran(s) à l'écoute. Cadreurs Zu Camera : prochaine version de l'app.",
                              rf(float(kMIntercom.left) + 18, float(kMIntercom.top) + 50, float(kMIntercom.right) - 18, float(kMIntercom.bottom) - 6), Font::Body, colors::dim);
                 ui.fill(rf(kMPcInfo), Color{0.07f, 0.075f, 0.09f}, 10);
                 ui.frame(rf(kMPcInfo), line, 1.5f, 10);
@@ -7265,14 +7294,24 @@ int main(int argc, char** argv) {
             }
             button(kMacEdit, L"Éditer ›", btn, colors::dim);
             label(L"INTERCOM", 1080, 1030, 110);
-            button(RECT{1190, 1022, 1470, 1064}, L"Parler à TOUS (maintenir)", Color{0.07f, 0.12f, 0.08f}, colors::dim, Font::Button, Color{0.15f, 0.3f, 0.18f});
-            ui.text(L"Enregistrements : " + outDirShort, rf(1490, 1014, 1900, 1072), Font::Small, colors::dim, Align::Right);
+            if (intercom.talking()) button(kTalkBtn, L"● Vous parlez à tous", green, Color{0.01f, 0.08f, 0.04f}, Font::Button, green);
+            else button(kTalkBtn, L"Parler à TOUS · F9", Color{0.07f, 0.12f, 0.08f}, colors::text, Font::Button, Color{0.15f, 0.3f, 0.18f});
+            if (!icHeard.empty()) {
+                std::wstring who;
+                for (const auto& s : icHeard) who += (who.empty() ? L"" : L", ") + widen(s);
+                ui.text(L"🔊 " + who + L" parle", rf(1490, 1014, 1900, 1072), Font::Button, green, Align::Right);
+            } else ui.text(L"Enregistrements : " + outDirShort, rf(1490, 1014, 1900, 1072), Font::Small, colors::dim, Align::Right);
         } else {
             // --- SIMPLE
             ui.text(L"À L'ANTENNE", rf(24, 68, 180, 100), Font::Label, red);
             ui.text(n ? cams[size_t(pgm)].name : L"—", rf(150, 68, 900, 100), Font::Body, colors::text);
             ui.frame(rf(grow(kSPgm, 2)), red, 2.5f, 6);
-            ui.text(L"Touchez une source pour la passer à l'antenne avec un fondu de 0,5 s.", rf(24, 806, 1264, 834), Font::Body, colors::dim);
+            if (intercom.talking()) ui.text(L"● INTERCOM : vous parlez aux écrans distants (relâchez F9 pour couper)", rf(24, 806, 1264, 834), Font::Button, green);
+            else if (!icHeard.empty()) {
+                std::wstring who;
+                for (const auto& s : icHeard) who += (who.empty() ? L"" : L", ") + widen(s);
+                ui.text(L"🔊 INTERCOM : " + who + L" parle — maintenez F9 pour répondre", rf(24, 806, 1264, 834), Font::Button, green);
+            } else ui.text(L"Touchez une source pour la passer à l'antenne avec un fondu de 0,5 s.", rf(24, 806, 1264, 834), Font::Body, colors::dim);
             for (int i = 0; i < shown; ++i) {
                 ui.fill(rf(tiles[size_t(i)]), colors::black, 6);
                 if (i == pgm) ui.frame(rf(grow(tiles[size_t(i)], 2)), red, 3, 7);

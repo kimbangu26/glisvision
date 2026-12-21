@@ -4,10 +4,16 @@
 #include <windows.h>
 #include <wincodec.h>
 #include <wrl/client.h>
+#define SECURITY_WIN32
+#include <security.h>
+#include <schannel.h>
+#include <ncrypt.h>
+#include <wincrypt.h>
 
 #include "remote.h"
 
 #include <cstdio>
+#include <cctype>
 #include <cstring>
 
 using Microsoft::WRL::ComPtr;
@@ -75,6 +81,17 @@ header{display:flex;align-items:center;gap:14px;padding:10px 16px;flex-wrap:wrap
 #login input{width:100%;font:700 34px Consolas,monospace;letter-spacing:8px;text-align:center;background:#0b0c10;color:#fff;border:1.5px solid var(--line);border-radius:10px;padding:12px;margin:14px 0}
 #login button{width:100%;background:#2f6bff;border:none;border-radius:10px;padding:14px;font-weight:800;font-size:18px}
 #toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:#2a1d05;border:1.5px solid var(--amber);color:#ffd28a;padding:10px 18px;border-radius:10px;display:none;font-weight:600}
+#icbar{margin:0 16px 14px;display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:10px 14px}
+#icbar .label{margin:0}
+.ib{background:#181b22;border:1.5px solid var(--line);border-radius:10px;padding:10px 14px;font-weight:700}
+.ib.on{border-color:var(--blue);background:#0d1424;color:#bcd0ff}
+#ictalk{min-width:230px;text-align:center;user-select:none;-webkit-user-select:none;touch-action:none;border-color:var(--green);background:var(--greend)}
+#ictalk b{display:block;font-size:17px}#ictalk small{color:var(--dim);font-weight:600}
+#ictalk.on{background:var(--green);color:#03140a}#ictalk.on small{color:#03140a}
+#ictalk:disabled{opacity:.45;border-color:var(--line);background:#181b22}
+#icname{background:#0b0c10;color:#fff;border:1.5px solid var(--line);border-radius:8px;padding:9px 10px;width:150px;font:inherit}
+.lvl{width:90px;height:8px;background:#0b0c10;border-radius:4px;overflow:hidden}.lvl i{display:block;height:100%;width:0;background:var(--green)}
+#ichttps{color:#93b4f8;font-size:14px}
 .hide{display:none!important}
 @media (max-width:1100px){#mon{grid-template-columns:1fr}.top3{grid-template-columns:1fr 1fr}.row4{grid-template-columns:1fr 1fr}.trans{grid-column:span 2;height:120px}}
 @media (max-width:640px){.top3,.row4{grid-template-columns:1fr}.trans{grid-column:auto}.b{min-width:120px}}
@@ -96,6 +113,14 @@ header{display:flex;align-items:center;gap:14px;padding:10px 16px;flex-wrap:wrap
  <span class="stat mono" id="net"></span>
  <button class="tab" id="sw" onclick="toggleMode()"></button>
 </header>
+<div class="card" id="icbar"><span class="label">Intercom</span>
+ <button class="ib" id="iclisten" onclick="icListen()"></button>
+ <button class="ib" id="ictalk"></button>
+ <span class="lvl"><i id="iclvl"></i></span>
+ <input id="icname" placeholder="Votre nom" maxlength="30">
+ <span id="icwho" class="stat"></span>
+ <a id="ichttps" class="hide">Pour parler depuis cet appareil : ouvrir la page sécurisée (https) et accepter l'avertissement du certificat de la régie ›</a>
+</div>
 <main id="mon" class="hide">
  <section>
   <div id="single" class="vid pgm"><img id="mainimg" alt=""><span class="tag" id="maintag">PGM</span><span class="nm" id="mainnm"></span></div>
@@ -154,7 +179,7 @@ function toggleMode(){mode=mode==="mon"?"tel":"mon";localStorage.setItem("zumode
 function layout(){$("mon").classList.toggle("hide",mode!=="mon");$("tel").classList.toggle("hide",mode!=="tel");
  $("sw").classList.toggle("hide",!can("commuter"));$("sw").textContent=mode==="mon"?"Télécommande ›":"Monitor ›";render(true)}
 let tabsKey="";
-function render(force){if(!S)return;
+function render(force){if(!S)return;icUi();
  $("who").innerHTML=(mode==="mon"?"MONITOR":"TÉLÉCOMMANDE")+" · "+esc((S.projet||"").toUpperCase())+" · rôle <b>"+ROLES[S.role]+"</b>";
  const rc=$("rec");rc.textContent=S.rec>=0?"● REC "+hms(S.rec):"REC —";rc.className="pill "+(S.rec>=0?"live":"off");
  const lv=$("live");lv.textContent=S.live>=0?"LIVE "+hms(S.live):"HORS DIRECT";lv.className="pill "+(S.live>=0?"live":"off");
@@ -199,7 +224,51 @@ function render(force){if(!S)return;
 function buildMulti(){const m=$("multi");if(view!=="multi"||!S){m.innerHTML="";return}
  m.innerHTML=S.sources.map((s,i)=>'<div class="vid'+(s.n===S.pgm?" pgm":s.n===S.pvw?" pvw":"")+'"><img data-f="s'+i+'"><span class="nm">'+esc(s.n)+"</span></div>").join("");
  m.querySelectorAll("img").forEach(i=>feed(i,i.dataset.f,250))}
-function start(){$("login").classList.add("hide");$("app").classList.remove("hide");
+// --- intercom : bus isolé, PCM 16 bits 16 kHz mono
+const IC={ctx:null,listen:false,n:0,heads:{},stream:null,proc:null,want:false,talk:false,q:[],sending:false,lvl:0,heard:[],heardAt:0,
+ cid:Math.random().toString(36).slice(2,10),name:localStorage.getItem("zunom")||""};
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+function icCtx(){if(!IC.ctx)IC.ctx=new(window.AudioContext||window.webkitAudioContext)();if(IC.ctx.state==="suspended")IC.ctx.resume();return IC.ctx}
+function icListen(){IC.listen=!IC.listen;localStorage.setItem("zuic",IC.listen?"1":"0");if(IC.listen){icCtx();IC.n=0;icLoop()}icUi()}
+async function icLoop(){const td=new TextDecoder();
+ while(IC.listen){try{const r=await fetch("/ecoute?k="+encodeURIComponent(K)+"&c="+IC.cid+"&n="+IC.n);if(!r.ok){await sleep(1000);continue}
+  const ab=await r.arrayBuffer(),b=new DataView(ab);let o=4;const last=b.getUint32(0,true),who=new Set();
+  while(o+6<=b.byteLength){const sl=b.getUint8(o++);const src=td.decode(new Uint8Array(ab,o,sl));o+=sl;const nl=b.getUint8(o++);const nm=td.decode(new Uint8Array(ab,o,nl));o+=nl;
+   const ns=b.getUint32(o,true);o+=4;const pcm=new Int16Array(ab.slice(o,o+ns*2));o+=ns*2;icPlay(src,pcm);who.add(nm)}
+  IC.n=last;if(who.size){IC.heard=[...who];IC.heardAt=Date.now();icUi()}}catch(e){await sleep(1000)}}}
+function icPlay(src,pcm){const c=IC.ctx;if(!c||!pcm.length)return;const buf=c.createBuffer(1,pcm.length,16000),d=buf.getChannelData(0);
+ for(let i=0;i<pcm.length;i++)d[i]=pcm[i]/32768;const s=c.createBufferSource();s.buffer=buf;s.connect(c.destination);
+ let t=IC.heads[src]||0;const now=c.currentTime;if(t<now+0.04||t>now+1)t=now+0.12;s.start(t);IC.heads[src]=t+buf.duration}
+async function icDown(e){e.preventDefault();if(!S||!S.parle)return;
+ if(!window.isSecureContext||!navigator.mediaDevices){toast("Micro : ouvrez la page en https (lien sous le bouton)");return}
+ IC.want=true;const c=icCtx();
+ if(!IC.stream){try{IC.stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}})}catch(err){IC.want=false;toast("Micro refusé : "+err.name);return}
+  const mic=c.createMediaStreamSource(IC.stream);IC.proc=c.createScriptProcessor(2048,1,1);mic.connect(IC.proc);IC.proc.connect(c.destination);
+  IC.proc.onaudioprocess=ev=>{ev.outputBuffer.getChannelData(0).fill(0);if(!IC.talk){IC.lvl=0;return}
+   const x=ev.inputBuffer.getChannelData(0),r=c.sampleRate/16000,n=Math.floor(x.length/r),o=new Int16Array(n);let pk=0;
+   for(let i=0;i<n;i++){const a=Math.floor(i*r),z=Math.max(a+1,Math.floor((i+1)*r));let s=0;for(let j=a;j<z;j++)s+=x[j];s/=z-a;pk=Math.max(pk,Math.abs(s));o[i]=Math.max(-32768,Math.min(32767,Math.round(s*32767)))}
+   IC.lvl=pk;IC.q.push(o);icSend()}}
+ IC.talk=IC.want;icUi()}
+function icUp(){if(!IC.want&&!IC.talk)return;IC.want=false;IC.talk=false;icUi()}
+async function icSend(){if(IC.sending||!IC.q.length)return;IC.sending=true;
+ const n=IC.q.reduce((a,b)=>a+b.length,0),all=new Int16Array(n);let o=0;for(const q of IC.q){all.set(q,o);o+=q.length}IC.q=[];
+ try{const r=await fetch("/parle?k="+encodeURIComponent(K)+"&c="+IC.cid+"&nm="+encodeURIComponent(IC.name),{method:"POST",body:all.buffer});
+  if(r.status===403){IC.want=IC.talk=false;toast("Intercom non autorisé pour votre rôle");icUi()}}catch(e){}
+ IC.sending=false;if(IC.q.length)icSend()}
+function icUi(){if(!S)return;const ok=!!S.parle,sec=window.isSecureContext;
+ const l=$("iclisten");l.textContent=IC.listen?"🎧 Écoute en cours":"🎧 Écouter l'intercom";l.classList.toggle("on",IC.listen);
+ const t=$("ictalk");t.disabled=!ok;t.classList.toggle("on",IC.talk);
+ H("ictalk").innerHTML=IC.talk?"<b>● Vous parlez</b><small>relâchez pour couper</small>":"<b>Maintenir pour parler</b><small>"+(ok?(sec?"vers la régie et les écrans":"micro : page https nécessaire"):"non autorisé pour ce rôle")+"</small>";
+ const h=$("ichttps");h.classList.toggle("hide",!(ok&&!sec&&S.https));h.href="https://"+location.host+"/#k="+encodeURIComponent(K);
+ const heard=Date.now()-IC.heardAt<900?IC.heard:[];H("icwho").innerHTML=heard.length?"🔊 <b>"+esc(heard.join(", "))+"</b> parle":(IC.listen?"silence":"");
+ $("iclvl").style.width=Math.round(Math.min(1,IC.lvl*1.4)*100)+"%"}
+function icInit(){const t=$("ictalk");["pointerdown"].forEach(ev=>t.addEventListener(ev,icDown));["pointerup","pointercancel","pointerleave"].forEach(ev=>t.addEventListener(ev,icUp));
+ t.addEventListener("contextmenu",e=>e.preventDefault());$("icname").value=IC.name;
+ $("icname").addEventListener("change",e=>{IC.name=e.target.value.trim().slice(0,30);localStorage.setItem("zunom",IC.name)});
+ if(localStorage.getItem("zuic")==="1")document.addEventListener("pointerdown",function f(){document.removeEventListener("pointerdown",f);if(!IC.listen)icListen()});
+ setInterval(icUi,250)}
+if(location.hash.startsWith("#k=")){localStorage.setItem("zuk",decodeURIComponent(location.hash.slice(3)));K=localStorage.getItem("zuk");history.replaceState(null,"",location.pathname)}
+function start(){$("login").classList.add("hide");$("app").classList.remove("hide");icInit();
  fetch("/etat?k="+encodeURIComponent(K)).then(r=>r.json()).then(j=>{S=j;mode=localStorage.getItem("zumode")||(j.perms[j.role][1]>0?"tel":"mon");if(!(j.perms[j.role][1]>0))mode="mon";
   layout();feed($("mainimg"),()=>mode==="mon"&&view!=="multi"?view:null,120);feed($("pvwimg"),()=>mode==="mon"?"pvw":null,300);
   feed($("tpvw"),()=>mode==="tel"?"pvw":null,150);feed($("tpgm"),()=>mode==="tel"?"pgm":null,150);poll()})}
@@ -232,25 +301,191 @@ std::string param(const std::string& query, const std::string& name) {
     return {};
 }
 
-void sendAll(SOCKET s, const char* p, size_t n) {
+// ---------------------------------------------------------------- HTTPS (SChannel)
+// Le micro d'un navigateur n'est permis que sur une page sûre (https). La régie crée une fois pour toutes
+// un certificat auto-signé « Zu Regie » (magasin Personnel de l'utilisateur) ; la même adresse sert http et https :
+// le premier octet reçu (0x16 = poignée de main TLS) décide.
+CredHandle gCred{};
+bool gCredOk = false;
+
+PCCERT_CONTEXT zuCertificate() {
+    HCERTSTORE st = CertOpenStore(CERT_STORE_PROV_SYSTEM_W, 0, 0, CERT_SYSTEM_STORE_CURRENT_USER, L"MY");
+    if (!st) return nullptr;
+    FILETIME now;
+    GetSystemTimeAsFileTime(&now);
+    PCCERT_CONTEXT c = nullptr;
+    while ((c = CertFindCertificateInStore(st, X509_ASN_ENCODING, 0, CERT_FIND_SUBJECT_STR_W, L"Zu Regie", c)) != nullptr) {
+        // la clé doit être là et le certificat valable encore au moins 30 jours
+        FILETIME limit = now;
+        ULARGE_INTEGER u{{limit.dwLowDateTime, limit.dwHighDateTime}};
+        u.QuadPart += 30ULL * 24 * 3600 * 10'000'000ULL;
+        limit = {u.LowPart, u.HighPart};
+        DWORD n = 0;
+        if (CompareFileTime(&c->pCertInfo->NotAfter, &limit) > 0 && CertGetCertificateContextProperty(c, CERT_KEY_PROV_INFO_PROP_ID, nullptr, &n))
+            break;
+    }
+    if (!c) {
+        NCRYPT_PROV_HANDLE prov = 0;
+        NCRYPT_KEY_HANDLE key = 0;
+        DWORD bits = 2048;
+        if (NCryptOpenStorageProvider(&prov, MS_KEY_STORAGE_PROVIDER, 0) == ERROR_SUCCESS &&
+            NCryptCreatePersistedKey(prov, &key, BCRYPT_RSA_ALGORITHM, L"ZuRegieTls", 0, NCRYPT_OVERWRITE_KEY_FLAG) == ERROR_SUCCESS &&
+            NCryptSetProperty(key, NCRYPT_LENGTH_PROPERTY, reinterpret_cast<PBYTE>(&bits), sizeof bits, 0) == ERROR_SUCCESS &&
+            NCryptFinalizeKey(key, 0) == ERROR_SUCCESS) {
+            BYTE name[256];
+            DWORD nameLen = sizeof name;
+            if (CertStrToNameW(X509_ASN_ENCODING, L"CN=Zu Regie, O=GLIS VISION", CERT_X500_NAME_STR, nullptr, name, &nameLen, nullptr)) {
+                CERT_NAME_BLOB sub{nameLen, name};
+                CRYPT_KEY_PROV_INFO kpi{};
+                kpi.pwszContainerName = const_cast<LPWSTR>(L"ZuRegieTls");
+                kpi.pwszProvName = const_cast<LPWSTR>(MS_KEY_STORAGE_PROVIDER);
+                CRYPT_ALGORITHM_IDENTIFIER alg{};
+                alg.pszObjId = const_cast<LPSTR>(szOID_RSA_SHA256RSA);
+                SYSTEMTIME a, b;
+                GetSystemTime(&a);
+                if (a.wMonth == 2 && a.wDay == 29) a.wDay = 28;
+                b = a;
+                a.wYear -= 1;    // tolère une horloge de téléphone en retard
+                b.wYear += 10;
+                PCCERT_CONTEXT made = CertCreateSelfSignCertificate(key, &sub, 0, &kpi, &alg, &a, &b, nullptr);
+                if (made) {
+                    CertAddCertificateContextToStore(st, made, CERT_STORE_ADD_REPLACE_EXISTING, &c);
+                    CertFreeCertificateContext(made);
+                }
+            }
+        }
+        if (key) NCryptFreeObject(key);
+        if (prov) NCryptFreeObject(prov);
+    }
+    CertCloseStore(st, 0);
+    return c;
+}
+
+bool initTls() {
+    PCCERT_CONTEXT cert = zuCertificate();
+    if (!cert) return false;
+    SCHANNEL_CRED sc{};
+    sc.dwVersion = SCHANNEL_CRED_VERSION;
+    sc.cCreds = 1;
+    sc.paCred = &cert;
+    sc.dwFlags = SCH_USE_STRONG_CRYPTO;
+    TimeStamp ts;
+    gCredOk = AcquireCredentialsHandleW(nullptr, const_cast<LPWSTR>(UNISP_NAME_W), SECPKG_CRED_INBOUND, nullptr, &sc, nullptr, nullptr, &gCred, &ts) == SEC_E_OK;
+    return gCredOk;
+}
+
+bool sendRaw(SOCKET s, const char* p, size_t n) {
     while (n) {
         const int k = send(s, p, int(std::min<size_t>(n, 1 << 20)), 0);
-        if (k <= 0) return;
+        if (k <= 0) return false;
         p += k;
         n -= size_t(k);
     }
+    return true;
 }
 
-void respond(SOCKET s, int code, const char* type, const void* body, size_t n) {
+// Une connexion : en clair ou chiffrée.
+struct Conn {
+    SOCKET s = INVALID_SOCKET;
+    bool tls = false, ctxOk = false;
+    CtxtHandle ctx{};
+    SecPkgContext_StreamSizes sz{};
+    std::string in, plain;   // octets chiffrés pas encore lus, octets déchiffrés pas encore rendus
+    ~Conn() { if (ctxOk) DeleteSecurityContext(&ctx); }
+
+    bool handshake() {
+        char buf[16384];
+        bool first = true, more = true;
+        for (;;) {
+            if (more || in.empty()) {
+                const int k = recv(s, buf, sizeof buf, 0);
+                if (k <= 0) return false;
+                in.append(buf, size_t(k));
+            }
+            SecBuffer ib[2] = {{ULONG(in.size()), SECBUFFER_TOKEN, in.data()}, {0, SECBUFFER_EMPTY, nullptr}};
+            SecBufferDesc id{SECBUFFER_VERSION, 2, ib};
+            SecBuffer ob[1] = {{0, SECBUFFER_TOKEN, nullptr}};
+            SecBufferDesc od{SECBUFFER_VERSION, 1, ob};
+            ULONG attr = 0;
+            const SECURITY_STATUS st = AcceptSecurityContext(&gCred, first ? nullptr : &ctx, &id,
+                ASC_REQ_ALLOCATE_MEMORY | ASC_REQ_STREAM | ASC_REQ_CONFIDENTIALITY | ASC_REQ_SEQUENCE_DETECT | ASC_REQ_REPLAY_DETECT | ASC_REQ_EXTENDED_ERROR,
+                0, &ctx, &od, &attr, nullptr);
+            if (st == SEC_E_INCOMPLETE_MESSAGE) { more = true; continue; }
+            if (first && (st == SEC_E_OK || st == SEC_I_CONTINUE_NEEDED)) ctxOk = true;
+            first = false;
+            if (ob[0].cbBuffer && ob[0].pvBuffer) {
+                const bool sent = sendRaw(s, static_cast<const char*>(ob[0].pvBuffer), ob[0].cbBuffer);
+                FreeContextBuffer(ob[0].pvBuffer);
+                if (!sent) return false;
+            }
+            if (st != SEC_E_OK && st != SEC_I_CONTINUE_NEEDED) return false;
+            if (ib[1].BufferType == SECBUFFER_EXTRA && ib[1].cbBuffer) in = in.substr(in.size() - ib[1].cbBuffer);
+            else in.clear();
+            if (st == SEC_E_OK) return QueryContextAttributesW(&ctx, SECPKG_ATTR_STREAM_SIZES, &sz) == SEC_E_OK;
+            more = in.empty();
+        }
+    }
+
+    int read(char* b, int n) {
+        if (!tls) return recv(s, b, n, 0);
+        while (plain.empty()) {
+            if (!in.empty()) {
+                SecBuffer bufs[4] = {{ULONG(in.size()), SECBUFFER_DATA, in.data()}, {0, SECBUFFER_EMPTY, nullptr}, {0, SECBUFFER_EMPTY, nullptr}, {0, SECBUFFER_EMPTY, nullptr}};
+                SecBufferDesc d{SECBUFFER_VERSION, 4, bufs};
+                const SECURITY_STATUS st = DecryptMessage(&ctx, &d, 0, nullptr);
+                if (st == SEC_E_OK) {
+                    std::string extra;
+                    for (auto& x : bufs) {
+                        if (x.BufferType == SECBUFFER_DATA) plain.append(static_cast<const char*>(x.pvBuffer), x.cbBuffer);
+                        else if (x.BufferType == SECBUFFER_EXTRA) extra.assign(static_cast<const char*>(x.pvBuffer), x.cbBuffer);
+                    }
+                    in = std::move(extra);
+                    continue;
+                }
+                if (st != SEC_E_INCOMPLETE_MESSAGE) return 0;   // fermeture, renégociation ou erreur
+            }
+            char buf[16384];
+            const int k = recv(s, buf, sizeof buf, 0);
+            if (k <= 0) return k;
+            in.append(buf, size_t(k));
+        }
+        const int m = int(std::min(size_t(n), plain.size()));
+        std::memcpy(b, plain.data(), size_t(m));
+        plain.erase(0, size_t(m));
+        return m;
+    }
+
+    bool write(const char* p, size_t n) {
+        if (!tls) return sendRaw(s, p, n);
+        std::vector<char> m(sz.cbHeader + sz.cbMaximumMessage + sz.cbTrailer);
+        while (n) {
+            const size_t c = std::min<size_t>(n, sz.cbMaximumMessage);
+            std::memcpy(m.data() + sz.cbHeader, p, c);
+            SecBuffer b[4] = {{sz.cbHeader, SECBUFFER_STREAM_HEADER, m.data()},
+                              {ULONG(c), SECBUFFER_DATA, m.data() + sz.cbHeader},
+                              {sz.cbTrailer, SECBUFFER_STREAM_TRAILER, m.data() + sz.cbHeader + c},
+                              {0, SECBUFFER_EMPTY, nullptr}};
+            SecBufferDesc d{SECBUFFER_VERSION, 4, b};
+            if (EncryptMessage(&ctx, 0, &d, 0) != SEC_E_OK) return false;
+            if (!sendRaw(s, m.data(), size_t(b[0].cbBuffer) + b[1].cbBuffer + b[2].cbBuffer)) return false;
+            p += c;
+            n -= c;
+        }
+        return true;
+    }
+};
+
+bool respond(Conn& c, int code, const char* type, const void* body, size_t n) {
     const char* txt = code == 200 ? "OK" : code == 403 ? "Forbidden" : code == 404 ? "Not Found" : code == 429 ? "Too Many Requests" : "Service Unavailable";
-    char h[256];
-    const int k = std::snprintf(h, sizeof h, "HTTP/1.1 %d %s\r\nContent-Type: %s\r\nContent-Length: %zu\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+    char h[300];
+    const int k = std::snprintf(h, sizeof h, "HTTP/1.1 %d %s\r\nContent-Type: %s\r\nContent-Length: %zu\r\nCache-Control: no-store\r\nConnection: keep-alive\r\n\r\n",
                                 code, txt, type, n);
-    sendAll(s, h, size_t(k));
-    if (n) sendAll(s, static_cast<const char*>(body), n);
+    std::string all(h, size_t(k));
+    if (n) all.append(static_cast<const char*>(body), n);
+    return c.write(all.data(), all.size());
 }
 
-void respond(SOCKET s, int code, const char* type, const std::string& body) { respond(s, code, type, body.data(), body.size()); }
+bool respond(Conn& c, int code, const char* type, const std::string& body) { return respond(c, code, type, body.data(), body.size()); }
 
 bool encodeJpeg(const std::vector<uint8_t>& bgr, int w, int h, std::vector<uint8_t>& out) {
     ComPtr<IWICImagingFactory> f;
@@ -304,6 +539,7 @@ bool RemoteServer::start(int port) {
         closesocket(s);
         return false;
     }
+    if (!gCredOk) initTls();
     listen_ = uintptr_t(s);
     port_ = port;
     running_ = true;
@@ -386,7 +622,7 @@ void RemoteServer::loop() {
         int al = sizeof a;
         SOCKET c = accept(SOCKET(listen_), reinterpret_cast<sockaddr*>(&a), &al);
         if (c == INVALID_SOCKET) { if (!running_) break; Sleep(50); continue; }
-        if (active_ >= 32) { closesocket(c); continue; }
+        if (active_ >= 64) { closesocket(c); continue; }
         char ip[64] = {};
         inet_ntop(AF_INET, &a.sin_addr, ip, sizeof ip);
         ++active_;
@@ -399,24 +635,55 @@ void RemoteServer::loop() {
 }
 
 void RemoteServer::serve(uintptr_t sock, std::string ip) {
-    const SOCKET s = SOCKET(sock);
-    DWORD to = 5000;
-    setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&to), sizeof to);
-    std::string req;
-    char buf[2048];
-    while (req.find("\r\n\r\n") == std::string::npos && req.size() < 8192) {
-        const int k = recv(s, buf, sizeof buf, 0);
-        if (k <= 0) return;
-        req.append(buf, size_t(k));
+    Conn c;
+    c.s = SOCKET(sock);
+    DWORD to = 20000;   // connexion gardée ouverte entre deux requêtes (keep-alive)
+    setsockopt(c.s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&to), sizeof to);
+    char first = 0;
+    if (recv(c.s, &first, 1, MSG_PEEK) != 1) return;
+    if (first == 0x16) {
+        if (!gCredOk) return;
+        c.tls = true;
+        if (!c.handshake()) return;
     }
+    std::string buf;
+    char t[8192];
+    for (int n = 0; n < 100000 && running_; ++n) {
+        size_t he;
+        while ((he = buf.find("\r\n\r\n")) == std::string::npos) {
+            if (buf.size() > 16384) return;
+            const int k = c.read(t, sizeof t);
+            if (k <= 0) return;
+            buf.append(t, size_t(k));
+        }
+        const std::string head = buf.substr(0, he + 4);
+        buf.erase(0, he + 4);
+        std::string low = head;
+        for (auto& ch : low) ch = char(std::tolower(static_cast<unsigned char>(ch)));
+        size_t clen = 0;
+        if (const size_t p = low.find("\r\ncontent-length:"); p != std::string::npos) clen = size_t(std::strtoull(low.c_str() + p + 17, nullptr, 10));
+        if (clen > (1u << 20)) return;
+        while (buf.size() < clen) {
+            const int k = c.read(t, sizeof t);
+            if (k <= 0) return;
+            buf.append(t, size_t(k));
+        }
+        const std::string body = buf.substr(0, clen);
+        buf.erase(0, clen);
+        if (!handle(&c, ip, head, body) || low.find("\r\nconnection: close") != std::string::npos) return;
+    }
+}
+
+bool RemoteServer::handle(void* conn, const std::string& ip, const std::string& req, const std::string& body) {
+    Conn& s = *static_cast<Conn*>(conn);
     const size_t sp1 = req.find(' '), sp2 = req.find(' ', sp1 + 1);
-    if (sp1 == std::string::npos || sp2 == std::string::npos) return;
+    if (sp1 == std::string::npos || sp2 == std::string::npos) return false;
     const std::string method = req.substr(0, sp1), target = req.substr(sp1 + 1, sp2 - sp1 - 1);
     const size_t q = target.find('?');
     const std::string path = target.substr(0, q), query = q == std::string::npos ? std::string() : target.substr(q + 1);
-    if (method != "GET") { respond(s, 404, "text/plain", std::string("?")); return; }
-    if (path == "/" || path == "/monitor" || path == "/telecommande") { respond(s, 200, "text/html; charset=utf-8", kPage, std::strlen(kPage)); return; }
-    if (path == "/favicon.ico") { respond(s, 404, "text/plain", std::string()); return; }
+    if (method != "GET" && method != "POST") return respond(s, 404, "text/plain", std::string("?"));
+    if (path == "/" || path == "/monitor" || path == "/telecommande") return respond(s, 200, "text/html; charset=utf-8", kPage, std::strlen(kPage));
+    if (path == "/favicon.ico") return respond(s, 404, "text/plain", std::string());
 
     // tout le reste demande un code valide
     const auto now = std::chrono::steady_clock::now();
@@ -424,35 +691,80 @@ void RemoteServer::serve(uintptr_t sock, std::string ip) {
         std::lock_guard<std::mutex> lk(gFailMu);
         auto& f = gFails[ip];
         if (now - f.second > std::chrono::minutes(1)) f = {0, now};
-        if (f.first >= 8) { respond(s, 429, "application/json", std::string("{\"msg\":\"trop d'essais\"}")); return; }
+        if (f.first >= 8) return respond(s, 429, "application/json", std::string("{\"msg\":\"trop d'essais\"}"));
     }
     const int role = roleOf(param(query, "k"));
     if (role < 0) {
-        std::lock_guard<std::mutex> lk(gFailMu);
-        ++gFails[ip].first;
-        respond(s, 403, "application/json", std::string("{\"msg\":\"code refusé\"}"));
-        return;
+        { std::lock_guard<std::mutex> lk(gFailMu); ++gFails[ip].first; }
+        return respond(s, 403, "application/json", std::string("{\"msg\":\"code refusé\"}"));
     }
     {
         std::lock_guard<std::mutex> lk(mu_);
-        Client& c = clients_[ip + "#" + std::to_string(role)];
-        c.ip = ip;
-        c.role = role;
-        c.seen = now;
+        Client& cl = clients_[ip + "#" + std::to_string(role)];
+        cl.ip = ip;
+        cl.role = role;
+        cl.seen = now;
     }
     if (path == "/etat") {
         std::string st;
-        { std::lock_guard<std::mutex> lk(mu_); st = state_; }
-        if (st.size() > 2) st = "{\"role\":" + std::to_string(role) + "," + st.substr(1);
-        respond(s, 200, "application/json; charset=utf-8", st);
-        return;
+        bool talk = false;
+        { std::lock_guard<std::mutex> lk(mu_); st = state_; talk = talk_[role]; }
+        if (st.size() > 2) st = "{\"role\":" + std::to_string(role) + ",\"parle\":" + (talk ? "true" : "false") + ",\"tls\":" + (s.tls ? "true" : "false") +
+                                ",\"https\":" + (gCredOk ? "true" : "false") + "," + st.substr(1);
+        return respond(s, 200, "application/json; charset=utf-8", st);
     }
     if (path == "/cmd") {
         std::lock_guard<std::mutex> lk(mu_);
         cmds_.push_back({role, param(query, "a"), param(query, "s"), ip});
         if (cmds_.size() > 64) cmds_.erase(cmds_.begin());
-        respond(s, 200, "application/json", std::string("{\"ok\":true}"));
-        return;
+        return respond(s, 200, "application/json", std::string("{\"ok\":true}"));
+    }
+    // --- intercom : le navigateur envoie son micro (PCM 16 bits, 16 kHz, mono)
+    if (path == "/parle" && method == "POST") {
+        static const char* const kRole[4] = {"Réalisateur", "Assistant", "Cadreur", "Observateur"};
+        std::string nm = param(query, "nm");
+        for (auto& ch : nm) if (ch == '"' || ch == '\\' || static_cast<unsigned char>(ch) < 32) ch = ' ';
+        if (nm.size() > 40) nm.resize(40);
+        const std::string name = nm.empty() ? std::string(kRole[role]) + " (" + ip + ")" : nm + " · " + kRole[role];
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            if (!talk_[role]) return respond(s, 403, "application/json", std::string("{\"msg\":\"intercom non autorisé pour ce rôle\"}"));
+        }
+        std::vector<int16_t> pcm(body.size() / 2);
+        if (!pcm.empty()) std::memcpy(pcm.data(), body.data(), pcm.size() * 2);
+        pushTalk("c" + param(query, "c"), name, pcm.data(), pcm.size(), true);
+        return respond(s, 200, "application/json", std::string("{\"ok\":true}"));
+    }
+    // --- intercom : le navigateur écoute (régie + autres navigateurs, jamais lui-même)
+    if (path == "/ecoute") {
+        const std::string me = "c" + param(query, "c");
+        const uint32_t from = uint32_t(std::strtoul(param(query, "n").c_str(), nullptr, 10));
+        std::string out(4, '\0');
+        std::unique_lock<std::mutex> lk(mu_);
+        listenSeen_[ip + "#" + me] = now;
+        auto ready = [&] {
+            if (from == 0 || !running_) return true;
+            for (const auto& ch : talk_bus_) if (ch.seq > from && ch.src != me) return true;
+            return false;
+        };
+        talkCv_.wait_for(lk, std::chrono::milliseconds(600), ready);
+        uint32_t last = talkSeq_;
+        std::memcpy(out.data(), &last, 4);
+        if (from != 0) {
+            for (const auto& ch : talk_bus_) {
+                if (ch.seq <= from || ch.src == me) continue;
+                const std::string id = ch.src.substr(0, 255), nm = ch.name.substr(0, 255);
+                out += char(id.size());
+                out += id;
+                out += char(nm.size());
+                out += nm;
+                const uint32_t ns = uint32_t(ch.pcm.size());
+                out.append(reinterpret_cast<const char*>(&ns), 4);
+                out.append(reinterpret_cast<const char*>(ch.pcm.data()), ch.pcm.size() * 2);
+            }
+        }
+        lk.unlock();
+        return respond(s, 200, "application/octet-stream", out);
     }
     if (path.rfind("/img/", 0) == 0 && path.size() > 9 && path.substr(path.size() - 4) == ".jpg") {
         const std::string name = path.substr(5, path.size() - 9);
@@ -463,7 +775,7 @@ void RemoteServer::serve(uintptr_t sock, std::string ip) {
             std::lock_guard<std::mutex> lk(mu_);
             Feed& f = feeds_[name];
             f.wanted = now;
-            if (f.seq == 0) { respond(s, 503, "text/plain", std::string("image en préparation")); return; }
+            if (f.seq == 0) return respond(s, 503, "text/plain", std::string("image en préparation"));
             if (f.jpegSeq == f.seq) jpeg = f.jpeg;
             else { bgr = f.bgr; w = f.w; h = f.h; seq = f.seq; }
         }
@@ -471,15 +783,69 @@ void RemoteServer::serve(uintptr_t sock, std::string ip) {
             CoInitializeEx(nullptr, COINIT_MULTITHREADED);
             const bool ok = encodeJpeg(bgr, w, h, jpeg);
             CoUninitialize();
-            if (!ok) { respond(s, 503, "text/plain", std::string("encodage impossible")); return; }
+            if (!ok) return respond(s, 503, "text/plain", std::string("encodage impossible"));
             std::lock_guard<std::mutex> lk(mu_);
             Feed& f = feeds_[name];
             if (f.seq == seq) { f.jpeg = jpeg; f.jpegSeq = seq; }
         }
-        respond(s, 200, "image/jpeg", jpeg.data(), jpeg.size());
-        return;
+        return respond(s, 200, "image/jpeg", jpeg.data(), jpeg.size());
     }
-    respond(s, 404, "text/plain", std::string("?"));
+    return respond(s, 404, "text/plain", std::string("?"));
 }
+
+// ---------------------------------------------------------------- intercom (bus isolé, jamais dans PROGRAM)
+void RemoteServer::pushTalk(const std::string& src, const std::string& name, const int16_t* pcm, size_t n, bool fromBrowser) {
+    if (!n) return;
+    const auto now = std::chrono::steady_clock::now();
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        TalkChunk ch;
+        ch.seq = ++talkSeq_;
+        ch.src = src;
+        ch.name = name;
+        ch.pcm.assign(pcm, pcm + n);
+        ch.at = now;
+        if (fromBrowser) incoming_.push_back(ch);
+        if (incoming_.size() > 400) incoming_.erase(incoming_.begin(), incoming_.begin() + 100);
+        talk_bus_.push_back(std::move(ch));
+        while (!talk_bus_.empty() && (talk_bus_.size() > 300 || now - talk_bus_.front().at > std::chrono::seconds(3))) talk_bus_.pop_front();
+        talkers_[name] = now;
+    }
+    talkCv_.notify_all();
+}
+
+std::vector<RemoteServer::TalkChunk> RemoteServer::takeIncoming() {
+    std::lock_guard<std::mutex> lk(mu_);
+    return std::exchange(incoming_, {});
+}
+
+std::vector<std::string> RemoteServer::talkers() {
+    std::vector<std::string> v;
+    const auto now = std::chrono::steady_clock::now();
+    std::lock_guard<std::mutex> lk(mu_);
+    for (auto it = talkers_.begin(); it != talkers_.end();) {
+        if (now - it->second > std::chrono::milliseconds(600)) it = talkers_.erase(it);
+        else { v.push_back(it->first); ++it; }
+    }
+    return v;
+}
+
+int RemoteServer::listeners() {
+    const auto now = std::chrono::steady_clock::now();
+    std::lock_guard<std::mutex> lk(mu_);
+    int n = 0;
+    for (auto it = listenSeen_.begin(); it != listenSeen_.end();) {
+        if (now - it->second > std::chrono::seconds(4)) it = listenSeen_.erase(it);
+        else { ++n; ++it; }
+    }
+    return n;
+}
+
+void RemoteServer::setTalkAllowed(int role, bool on) {
+    std::lock_guard<std::mutex> lk(mu_);
+    if (role >= 0 && role < 4) talk_[role] = on;
+}
+
+bool RemoteServer::httpsReady() const { return gCredOk; }
 
 }  // namespace zu
