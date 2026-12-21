@@ -216,6 +216,18 @@ struct QuickTitle { std::wstring name, role; };
 struct MacroStep { int type = 1; std::wstring arg; float val = 1, dur = 0; };
 struct MacroDef { std::wstring name; int key = 0; std::vector<MacroStep> steps; };   // key : 1-4 ou 12 (touche F), 0 aucune
 struct Scene { std::wstring name, source; bool title = false; };   // un plan nommé : une source (+ titre)
+// Scène composée (maquette 04) : couches de sources posées sur un fond, rendue comme une source à part entière.
+struct CompoLayer {
+    std::wstring src;                       // nom de la source (caméra ou média)
+    int x = 0, y = 0, w = 1920, h = 1080;   // position dans l'image 1920×1080
+    int ct = 0, cb = 0, cl = 0, cr = 0;     // rognage haut, bas, gauche, droite (pixels de la source ramenée à 1920×1080)
+    int op = 100;                           // opacité %
+    bool vis = true;
+};
+struct Compo { std::wstring name; int bg = 1; std::vector<CompoLayer> layers; };   // couches : du fond vers l'avant
+constexpr int kCompoBgCount = 5;
+const wchar_t* const kCompoBgNames[kCompoBgCount] = {L"Noir", L"Bleu nuit", L"Gris", L"Blanc", L"Vert (incrustation)"};
+const float kCompoBg[kCompoBgCount][3] = {{0, 0, 0}, {0.04f, 0.07f, 0.16f}, {0.2f, 0.21f, 0.24f}, {1, 1, 1}, {0, 0.7f, 0.25f}};
 
 enum Trans { kCut, kFade, kWipe, kSlide, kZoom, kStinger, kTransCount };
 const wchar_t* const kTransNames[kTransCount] = {L"CUT", L"FADE", L"WIPE", L"SLIDE", L"ZOOM", L"STINGER"};
@@ -264,6 +276,7 @@ struct Settings {
     std::vector<MacroDef> macros;
     std::vector<Scene> scenes;
     std::vector<Dest> dests;         // diffusion en direct
+    std::vector<Compo> compos;       // scènes composées (maquette 04)
     bool iso = true;                 // enregistrer aussi chaque caméra telle quelle (ISO)
     std::vector<std::string> mixLines;   // mélangeur audio (voir AudioMixer::save)
     std::vector<std::wstring> media;   // fichiers médias du projet
@@ -328,6 +341,16 @@ struct Settings {
             else if (k == "logo_actif") logoOnStart = v == L"1";
             else if (k == "iso") iso = v == L"1";
             else if (k == "media") media.push_back(v);
+            else if (k == "compo") { auto s = split(v); compos.push_back({s[0], s.size() > 1 ? std::clamp(_wtoi(s[1].c_str()), 0, kCompoBgCount - 1) : 1, {}}); }
+            else if (k == "couche" && !compos.empty()) {
+                auto s = split(v);
+                CompoLayer l;
+                l.src = s[0];
+                int* fs[] = {&l.x, &l.y, &l.w, &l.h, &l.ct, &l.cb, &l.cl, &l.cr, &l.op};
+                for (size_t q = 0; q < 9 && q + 1 < s.size(); ++q) *fs[q] = _wtoi(s[q + 1].c_str());
+                l.vis = s.size() < 11 || s[10] != L"0";
+                compos.back().layers.push_back(l);
+            }
             else if (k == "playlist") playlist.push_back(v);
             else if (k == "pl_auto") plAuto = v == L"1";
             else if (k == "pl_boucle") plLoop = v == L"1";
@@ -387,10 +410,24 @@ struct Settings {
             for (auto& s : m.steps) f << "etape=" << s.type << "|" << narrow(s.arg) << "|" << s.val << "|" << s.dur << "\n";
         }
         for (auto& s : scenes) f << "scene=" << narrow(s.name) << "|" << narrow(s.source) << "|" << (s.title ? 1 : 0) << "\n";
+        for (auto& c : compos) {
+            f << "compo=" << narrow(c.name) << "|" << c.bg << "\n";
+            for (auto& l : c.layers)
+                f << "couche=" << narrow(l.src) << "|" << l.x << "|" << l.y << "|" << l.w << "|" << l.h << "|" << l.ct << "|" << l.cb << "|" << l.cl << "|"
+                  << l.cr << "|" << l.op << "|" << (l.vis ? 1 : 0) << "\n";
+        }
     }
 };
 
 // ---------------------------------------------------------------- sources (caméras et médias)
+
+// Source d'une scène composée : l'image est rendue par la boucle principale et publiée ici.
+class CompoSource : public Source {
+public:
+    CompoSource(GpuContext& g, std::string l) : Source(g, std::move(l)) { connected_ = true; keepReplay = false; }
+    void stop() override {}
+    void push(FramePtr f) { publish(std::move(f)); }
+};
 
 struct Camera {
     std::string id;           // "cam1@192.168.0.190" ou "média:<chemin>"
@@ -402,6 +439,7 @@ struct Camera {
     Source* proxy = nullptr;
     VideoFileSource* video = nullptr;   // médias vidéo : position de lecture
     bool replay = false;      // lecteur Instant Replay
+    bool compo = false;       // scène composée (maquette 04)
     std::wstring path;        // médias : fichier
     SourceStats stats;        // flux principal, mis à jour chaque seconde
     SourceStats proxyStats;   // flux proxy
@@ -568,6 +606,18 @@ struct Registry {
         c.path = path;
         c.main = s.get();
         c.video = video;
+        std::lock_guard<std::mutex> lk(mu);
+        cams.push_back(c);
+        owned.push_back(std::move(s));
+    }
+
+    void addCompo(std::unique_ptr<Source> s, const std::wstring& name) {
+        Camera c;
+        c.id = "compo:" + narrow(name);
+        c.name = name;
+        c.media = true;
+        c.compo = true;
+        c.main = s.get();
         std::lock_guard<std::mutex> lk(mu);
         cams.push_back(c);
         owned.push_back(std::move(s));
@@ -851,7 +901,7 @@ HWND createWindow() {
     RegisterClassW(&wc);
     RECT r{0, 0, W * 2 / 3, H * 2 / 3};
     AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
-    return CreateWindowExW(WS_EX_ACCEPTFILES, L"ZuRegie", L"Zu Régie v0.3.10", WS_OVERLAPPEDWINDOW | WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT,
+    return CreateWindowExW(WS_EX_ACCEPTFILES, L"ZuRegie", L"Zu Régie v0.3.11", WS_OVERLAPPEDWINDOW | WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT,
                            r.right - r.left, r.bottom - r.top, nullptr, nullptr, wc.hInstance, nullptr);
 }
 
@@ -923,7 +973,7 @@ const RECT kModeBox{344, 12, 520, 48}, kModeSimple{348, 15, 432, 45}, kModePro{4
 const RECT kProject{96, 0, 336, 60};
 
 // --- PRO
-const RECT kPScenes{10, 68, 270, 880}, kPAddScene{22, 826, 258, 868};
+const RECT kPScenes{10, 68, 270, 880}, kPAddScene{22, 826, 136, 868};
 const RECT kPPvw{282, 96, 898, 443}, kPPgm{914, 96, 1530, 443};
 const RECT kPTransBar{282, 454, 1530, 520};
 const RECT kPCut{294, 462, 394, 512}, kPAuto{404, 462, 524, 512}, kPTrack{604, 482, 800, 492};
@@ -1430,6 +1480,50 @@ const RECT kGKeys{360, 300, 700, 348};
 const int kBitrates[5] = {6000, 8000, 12000, 16000, 20000};
 const int kLatencies[6] = {80, 120, 200, 300, 500, 800};
 
+// --- éditeur de scène & couches (maquette 04)
+const RECT kPCompose{144, 826, 258, 868};   // panneau SCÈNES (PRO) : ouvrir l'éditeur
+const RECT kEBack{12, 14, 112, 58}, kEName{124, 14, 440, 58}, kENew{450, 14, 580, 58};
+const RECT kEAlign{850, 14, 1060, 58}, kESnap{1070, 14, 1200, 58}, kESafe{1210, 14, 1336, 58};
+const RECT kEUndo{1380, 14, 1480, 58}, kEDel{1490, 14, 1700, 58}, kEPvw{1710, 14, 1906, 58};
+const RECT kELeft{12, 84, 358, 1068};
+const RECT kEGlobal0{26, 124, 344, 164}, kEGlobal1{26, 170, 344, 210};
+RECT edRow(int k) { return RECT{26, 256 + k * 46, 344, 298 + k * 46}; }   // couches de la scène, l'avant en haut
+constexpr int kERows = 13;
+const RECT kEUp{26, 912, 130, 954}, kEDown{136, 912, 240, 954}, kERemove{246, 912, 344, 954};
+const RECT kEAdd{26, 962, 182, 1004}, kEDup{190, 962, 344, 1004};
+const RECT kEBg{26, 1012, 344, 1054};
+const RECT kECard{370, 84, 1490, 728};
+const RECT kECanvas{396, 108, 1464, 709};   // 1068×601 : l'image 1920×1080 à l'échelle 0,556
+const RECT kELayouts{370, 740, 1490, 952};
+RECT edPreset(int k) { const int x = 386 + k * 183; return RECT{x, 780, x + 173, 940}; }
+const RECT kEHelp{370, 964, 1490, 1068};
+const RECT kERight{1502, 84, 1908, 1068};
+const RECT kESrc{1520, 122, 1890, 164};
+RECT edFieldRect(int f) {
+    if (f < 5) { const int col = f % 2, row = f / 2; return RECT{1520 + col * 190, 222 + row * 80, 1700 + col * 190, 262 + row * 80}; }
+    const int k = f - 5;
+    return RECT{1520 + k * 94, 488, 1606 + k * 94, 528};
+}
+const RECT kEVis{1710, 382, 1890, 422};
+const RECT kEFill{1520, 548, 1700, 588}, kEFull{1710, 548, 1890, 588}, kENoCrop{1520, 598, 1890, 638};
+const wchar_t* const kAlignNames[6] = {L"centrer", L"à gauche", L"à droite", L"en haut", L"en bas", L"coin bas-droit"};
+// Poignée k (2..5 coins, 6..9 côtés) d'une couche, en coordonnées d'écran.
+void edHandle(const CompoLayer& l, int k, float& hx, float& hy) {
+    const float s = float(kECanvas.right - kECanvas.left) / float(W);
+    const float x0 = float(kECanvas.left) + float(l.x) * s, y0 = float(kECanvas.top) + float(l.y) * s;
+    const float x1 = x0 + float(l.w) * s, y1 = y0 + float(l.h) * s, xm = (x0 + x1) / 2, ym = (y0 + y1) / 2;
+    switch (k) {
+        case 2: hx = x0; hy = y0; break;
+        case 3: hx = x1; hy = y0; break;
+        case 4: hx = x1; hy = y1; break;
+        case 5: hx = x0; hy = y1; break;
+        case 6: hx = xm; hy = y0; break;
+        case 7: hx = x1; hy = ym; break;
+        case 8: hx = xm; hy = y1; break;
+        default: hx = x0; hy = ym; break;
+    }
+}
+
 // --- écran Supervision & calibration (maquette 09)
 const RECT kSupBtn{1240, 12, 1288, 48};     // bouton « supervision » dans la barre de la régie
 const RECT kVExport{1640, 14, 1906, 62};
@@ -1505,7 +1599,7 @@ int main(int argc, char** argv) {
 
     GpuContext gpu;
     if (!gpu.init(opt.adapter)) return fatal(L"Aucun GPU Direct3D 11 avec décodage vidéo.");
-    std::printf("Zu Régie v0.3.10 — GPU : %s\n", gpu.adapterName.c_str());
+    std::printf("Zu Régie v0.3.11 — GPU : %s\n", gpu.adapterName.c_str());
     Compositor comp;
     if (!comp.init(gpu, W, H)) return fatal(L"Initialisation du compositeur impossible.");
     auto uiTex = comp.createBgra(), mixA = comp.createBgra(), mixB = comp.createBgra(), titleTex = comp.createBgra(),
@@ -1846,7 +1940,7 @@ int main(int argc, char** argv) {
     auto medList = [&](const std::vector<Camera>& cs) {   // indices des médias visibles avec le filtre
         std::vector<int> v;
         for (int i = 0; i < int(cs.size()); ++i)
-            if (cs[size_t(i)].media && !cs[size_t(i)].replay && (medFilter == 0 || medKind(cs[size_t(i)]) == medFilter)) v.push_back(i);
+            if (cs[size_t(i)].media && !cs[size_t(i)].replay && !cs[size_t(i)].compo && (medFilter == 0 || medKind(cs[size_t(i)]) == medFilter)) v.push_back(i);
         return v;
     };
     auto indexByPath = [](const std::vector<Camera>& cs, const std::wstring& p) {
@@ -2047,6 +2141,60 @@ int main(int argc, char** argv) {
         cfg.save();
         say(std::to_wstring(rows.size()) + L" titres importés");
     };
+    // ------------------------------------------------ scènes composées & éditeur de scène (maquette 04)
+    bool viewDirty = true;           // éditeur / supervision : redessiner le décor à la prochaine image
+    bool edView = false;
+    int edCompo = 0, edSel = -1;
+    bool edSnap = true, edSafe = false;
+    std::vector<Compo> edUndo;       // états précédents de la scène éditée (Annuler)
+    int edDrag = 0;                  // 0 rien, 1 déplacer, 2..9 poignées (coins puis côtés)
+    int edX0 = 0, edY0 = 0;          // point de départ du glisser (pixels 1920×1080)
+    CompoLayer edStart;
+    int edGuideX = -1, edGuideY = -1;
+    int edField = -1;                // champ en saisie : 0 X, 1 Y, 2 largeur, 3 hauteur, 4 opacité, 5..8 rognage H B G D
+    std::wstring edBuf;
+    bool edFresh = false;            // la première frappe remplace la valeur affichée
+    auto edDelArm = std::chrono::steady_clock::now() - std::chrono::seconds(10);
+    int edAlign = 0;
+    ComPtr<ID3D11Texture2D> compoScratch;
+    std::map<std::string, ComPtr<ID3D11Texture2D>> compoTex;
+    unsigned compoTick = 0;
+    auto compoId = [](const Compo& c) { return "compo:" + narrow(c.name); };
+    // Une source « scène composée » par scène du projet (ajoutées / retirées selon cfg.compos).
+    auto syncCompos = [&]() {
+        std::set<std::string> want, have;
+        for (auto& c : cfg.compos) want.insert(compoId(c));
+        {
+            std::lock_guard<std::mutex> lk(reg.mu);
+            for (size_t i = reg.cams.size(); i-- > 0;)
+                if (reg.cams[i].compo && !want.count(reg.cams[i].id)) reg.cams.erase(reg.cams.begin() + std::ptrdiff_t(i));
+            for (auto& c : reg.cams) if (c.compo) have.insert(c.id);
+        }
+        for (auto& c : cfg.compos)
+            if (!have.count(compoId(c))) reg.addCompo(std::make_unique<CompoSource>(gpu, compoId(c)), c.name);
+    };
+    // Dispositions toutes faites (maquette 04, « Dispositions multicaméras »).
+    auto compoPreset = [](int k, const std::vector<std::wstring>& s) {
+        auto src = [&](size_t i) { return s.empty() ? std::wstring() : s[i % s.size()]; };
+        auto L = [](const std::wstring& nm, int x, int y, int w, int h, int cl = 0, int cr = 0) {
+            CompoLayer l;
+            l.src = nm; l.x = x; l.y = y; l.w = w; l.h = h; l.cl = cl; l.cr = cr;
+            return l;
+        };
+        std::vector<CompoLayer> v;
+        switch (k) {
+            case 0: v = {L(src(0), 0, 0, 1920, 1080), L(src(1), 1248, 688, 576, 324)}; break;                       // PiP
+            case 1: v = {L(src(0), 0, 0, 958, 1080, 481, 481), L(src(1), 962, 0, 958, 1080, 481, 481)}; break;      // côte à côte
+            case 2: v = {L(src(0), 0, 0, 1278, 1080, 321, 321), L(src(1), 1282, 0, 638, 538, 320, 320), L(src(2), 1282, 542, 638, 538, 320, 320)}; break;
+            case 3: v = {L(src(0), 0, 0, 958, 538), L(src(1), 962, 0, 958, 538), L(src(2), 0, 542, 958, 538), L(src(3), 962, 542, 958, 538)}; break;
+            case 4: v = {L(src(1), 64, 180, 1280, 720), L(src(0), 1380, 329, 480, 405, 320, 320)}; break;             // orateur + présentation
+            default:
+                for (int q = 0; q < 6; ++q) v.push_back(L(src(size_t(q)), (q % 3) * 642, (q / 3) * 542, 636, 538, 320, 320));
+                break;
+        }
+        return v;
+    };
+    static const wchar_t* const kPresetNames[6] = {L"Picture-in-Picture", L"Côte à côte", L"Trois caméras", L"Quatre caméras", L"Orateur + présentation", L"Mosaïque"};
     // ------------------------------------------------ supervision & calibration (maquette 09)
     bool supView = false;
     std::string calCam;                       // caméra mesurée
@@ -2082,6 +2230,42 @@ int main(int argc, char** argv) {
     auto parseLost = [](const std::string& t) {
         const auto p = t.find("perdus ");
         return p == std::string::npos ? -1 : std::atoi(t.c_str() + p + 7);
+    };
+    // Ouvre l'éditeur sur la scène composée de la source « at », ou en crée une (disposition PiP des caméras).
+    auto openEditor = [&](const std::vector<Camera>& cs, int at) {
+        int k = -1;
+        if (at >= 0 && at < int(cs.size()) && cs[size_t(at)].compo)
+            for (size_t q = 0; q < cfg.compos.size(); ++q) if (compoId(cfg.compos[q]) == cs[size_t(at)].id) k = int(q);
+        if (k < 0) {
+            std::vector<std::wstring> names;
+            for (auto& c : cs) if (!c.media && c.main) names.push_back(c.name);
+            if (at >= 0 && at < int(cs.size()) && !cs[size_t(at)].compo && !cs[size_t(at)].replay) {
+                names.erase(std::remove(names.begin(), names.end(), cs[size_t(at)].name), names.end());
+                names.insert(names.begin(), cs[size_t(at)].name);
+            }
+            auto taken = [&](const std::wstring& nm) {
+                for (auto& x : cfg.compos) if (x.name == nm) return true;
+                for (auto& x : cs) if (x.name == nm) return true;
+                return false;
+            };
+            int num = 1;
+            while (taken(L"COMPO " + std::to_wstring(num))) ++num;
+            Compo c;
+            c.name = L"COMPO " + std::to_wstring(num);
+            c.layers = compoPreset(0, names);
+            cfg.compos.push_back(c);
+            cfg.scenes.push_back({c.name, c.name, false});
+            cfg.save();
+            syncCompos();
+            k = int(cfg.compos.size()) - 1;
+            logEvent(L"Scène composée créée : " + c.name);
+        }
+        edCompo = k;
+        edSel = -1;
+        edUndo.clear();
+        edField = -1;
+        edView = true;
+        chromeDirty = true;
     };
     // ------------------------------------------------ réglages, appareils & rôles (maquette 13)
     bool setView = false;
@@ -2514,6 +2698,7 @@ int main(int argc, char** argv) {
             { std::lock_guard<std::mutex> lk(reg.mu); for (auto& c : reg.cams) if (c.media) have.insert(c.path); }
             for (auto& m : cfg.media) if (!have.count(m) && GetFileAttributesW(m.c_str()) != INVALID_FILE_ATTRIBUTES && !addMediaFile(gpu, reg, m)) std::printf("[projet] média illisible : %s\n", narrow(m).c_str());
         }
+        syncCompos();
         cfg.opened = nowStamp();
         cfg.save();
         logo = Picture{};
@@ -2717,6 +2902,39 @@ int main(int argc, char** argv) {
             if (n > 1 && pvw == pgm) pvw = (pgm + 1) % n;
         }
         if (soloIdx >= n) soloIdx = -1;
+        // --- scènes composées (maquette 04) : couches rendues dans une surface BGRA, publiée comme l'image de la source
+        ++compoTick;
+        for (int i = 0; i < n; ++i) {
+            if (!cams[size_t(i)].compo) continue;
+            const Compo* cp = nullptr;
+            for (auto& c : cfg.compos) if (compoId(c) == cams[size_t(i)].id) cp = &c;
+            if (!cp) continue;
+            const bool edited = edView && edCompo >= 0 && edCompo < int(cfg.compos.size()) && &cfg.compos[size_t(edCompo)] == cp;
+            const bool needed = i == pgm || i == pvw || (tr.active() && (i == tr.from || i == tr.to)) || edited || pgmFrames[size_t(i)] == nullptr;
+            if (!needed && compoTick % 6 != unsigned(i % 6)) continue;   // vignettes : 5 images/s suffisent
+            auto& tex = compoTex[cams[size_t(i)].id];
+            if (!tex) tex = comp.createBgra();
+            if (!compoScratch) compoScratch = comp.createBgra();
+            if (!tex || !compoScratch) continue;
+            const float* bg = kCompoBg[std::clamp(cp->bg, 0, kCompoBgCount - 1)];
+            comp.clear(tex.Get(), bg[0], bg[1], bg[2]);
+            for (auto& l : cp->layers) {
+                if (!l.vis || l.w < 2 || l.h < 2 || l.op <= 0) continue;
+                const int si = indexByName(l.src);
+                if (si < 0 || cams[size_t(si)].compo || !pgmFrames[size_t(si)]) continue;
+                comp.clear(compoScratch.Get());
+                comp.blit(*pgmFrames[size_t(si)], compoScratch.Get(), RECT{0, 0, W, H});
+                quad.draw(compoScratch.Get(), tex.Get(), RECT{l.x, l.y, l.x + l.w, l.y + l.h}, float(l.op) / 100.f,
+                          float(l.cl) / float(W), float(l.ct) / float(H), 1.f - float(l.cr) / float(W), 1.f - float(l.cb) / float(H));
+            }
+            auto f = std::make_shared<DecodedFrame>();
+            f->texture = tex;
+            f->width = W;
+            f->height = H;
+            f->rgb = true;
+            pgmFrames[size_t(i)] = tileFrames[size_t(i)] = f;
+            static_cast<CompoSource*>(cams[size_t(i)].main)->push(f);
+        }
         const bool proMode = cfg.pro;
         const auto tiles = proMode ? proTiles(n) : simpleTiles(n + 1);
         const int shown = std::min<int>(n, int(tiles.size()) - (proMode ? 0 : 1));
@@ -3107,7 +3325,7 @@ int main(int argc, char** argv) {
                 }
                 case 9: {
                     label(L"À PROPOS & LICENCES", 360, 96);
-                    ui.text(L"Zu Régie v0.3.10", rf(360, 130, 1372, 180), Font::Large, colors::text);
+                    ui.text(L"Zu Régie v0.3.11", rf(360, 130, 1372, 180), Font::Large, colors::text);
                     ui.text(L"GLIS VISION · régie multicaméra : téléphones Android en SRT, PC Windows en régie.", rf(360, 180, 1372, 214), Font::Body, colors::dim);
                     const wchar_t* lic[][2] = {{L"Haivision SRT (libsrt 1.5.4, sans chiffrement)", L"MPL 2.0"}, {L"Microsoft Media Foundation, Direct3D 11, Direct2D, DirectWrite", L"composants de Windows"},
                                                {L"LLVM libc++ (Zig)", L"Apache 2.0 avec exception LLVM"}, {L"Code Zu (muxeur TS, mélangeur, QR, interface)", L"GLIS VISION"}};
@@ -3231,7 +3449,7 @@ int main(int argc, char** argv) {
                 ui.text(L"ZU", rf(38, 0, 120, 84), Font::Title, colors::text);
                 ui.text(L"Régie vidéo multicaméra", rf(124, 0, 700, 84), Font::Body, colors::dim);
                 if (std::chrono::steady_clock::now() < statusUntil) ui.text(status, rf(620, 0, 1240, 84), Font::Small, amber, Align::Center);
-                ui.text(L"v0.3.10 · " + hw.windows + L" · " + hw.host, rf(1100, 0, 1680, 84), Font::Mono, colors::dim, Align::Right);
+                ui.text(L"v0.3.11 · " + hw.windows + L" · " + hw.host, rf(1100, 0, 1680, 84), Font::Mono, colors::dim, Align::Right);
                 button(kHFr, L"FR", btn, colors::text);
                 button(kHGear, L"⚙", btn, colors::text, Font::Large);
                 ui.fill(rf(0, 84, W, 85), line);
@@ -3376,7 +3594,326 @@ int main(int argc, char** argv) {
         if (!gEvents.empty()) chromeDirty = true;
         for (const Ev& e : std::exchange(gEvents, {})) {
             if (setView) { settingsEvent(e); continue; }
+            if (edView) {   // ------------------------------------------------ éditeur de scène & couches (maquette 04)
+                viewDirty = true;
+                if (cfg.compos.empty()) { edView = false; continue; }
+                edCompo = std::clamp(edCompo, 0, int(cfg.compos.size()) - 1);
+                Compo& cp = cfg.compos[size_t(edCompo)];
+                if (edSel >= int(cp.layers.size())) edSel = int(cp.layers.size()) - 1;
+                const float sc = float(kECanvas.right - kECanvas.left) / float(W);
+                auto snapshot = [&]() { edUndo.push_back(cp); if (edUndo.size() > 60) edUndo.erase(edUndo.begin()); };
+                auto undo = [&]() {
+                    if (edUndo.empty()) { say(L"Rien à annuler"); return; }
+                    cp.layers = edUndo.back().layers;
+                    cp.bg = edUndo.back().bg;
+                    edUndo.pop_back();
+                    edSel = std::min(edSel, int(cp.layers.size()) - 1);
+                    cfg.save();
+                };
+                auto srcNames = [&]() {
+                    std::vector<std::wstring> v;
+                    for (auto& c : cams) if (!c.media && c.main) v.push_back(c.name);
+                    for (auto& c : cams) if (c.media && !c.compo && !c.replay) v.push_back(c.name);
+                    return v;
+                };
+                auto fieldVal = [&](int f) -> int& {
+                    CompoLayer& l = cp.layers[size_t(edSel)];
+                    int* fs[] = {&l.x, &l.y, &l.w, &l.h, &l.op, &l.ct, &l.cb, &l.cl, &l.cr};
+                    return *fs[f];
+                };
+                auto fixLayer = [&](CompoLayer& l) {
+                    l.w = std::clamp(l.w, 16, 2 * W);
+                    l.h = std::clamp(l.h, 16, 2 * H);
+                    l.x = std::clamp(l.x, 16 - l.w, W - 16);
+                    l.y = std::clamp(l.y, 16 - l.h, H - 16);
+                    l.op = std::clamp(l.op, 0, 100);
+                    l.ct = std::clamp(l.ct, 0, H - 16); l.cb = std::clamp(l.cb, 0, H - 16 - l.ct);
+                    l.cl = std::clamp(l.cl, 0, W - 16); l.cr = std::clamp(l.cr, 0, W - 16 - l.cl);
+                };
+                auto applyField = [&]() {
+                    if (edField >= 0 && edSel >= 0 && !edBuf.empty() && edBuf != L"-") {
+                        const int v = _wtoi(edBuf.c_str());
+                        if (v != fieldVal(edField)) {
+                            snapshot();
+                            fieldVal(edField) = v;
+                            fixLayer(cp.layers[size_t(edSel)]);
+                            cfg.save();
+                        }
+                    }
+                    edField = -1;
+                    edBuf.clear();
+                };
+                auto focusField = [&](int f) {
+                    if (edSel < 0) return;
+                    edField = f;
+                    edBuf = std::to_wstring(fieldVal(f));
+                    edFresh = true;
+                };
+                if (e.type == Ev::Char) {
+                    if (edField < 0) continue;
+                    const wchar_t ch = wchar_t(e.code);
+                    if ((ch >= L'0' && ch <= L'9') || (ch == L'-' && (edFresh || edBuf.empty()))) {
+                        if (edFresh) edBuf.clear();
+                        edFresh = false;
+                        if (edBuf.size() < 5) edBuf += ch;
+                    } else if (ch == 8) { if (edFresh) edBuf.clear(); edFresh = false; if (!edBuf.empty()) edBuf.pop_back(); }
+                    else if (ch == 13) applyField();
+                    continue;
+                }
+                if (e.type == Ev::Key) {
+                    const UINT k = e.code;
+                    if (edField >= 0) {
+                        if (k == VK_ESCAPE) { edField = -1; edBuf.clear(); }
+                        else if (k == VK_TAB) { const int nf = (edField + 1) % 9; applyField(); focusField(nf); }
+                        continue;
+                    }
+                    if (k == VK_ESCAPE) { if (edSel >= 0) edSel = -1; else { edView = false; chromeDirty = true; } }
+                    else if (k == 'Z' && e.ctrl) undo();
+                    else if (k == 'D' && e.ctrl && edSel >= 0) {
+                        snapshot();
+                        CompoLayer c = cp.layers[size_t(edSel)];
+                        c.x += 40; c.y += 40;
+                        fixLayer(c);
+                        cp.layers.insert(cp.layers.begin() + edSel + 1, c);
+                        ++edSel;
+                        cfg.save();
+                    } else if (k == VK_DELETE && edSel >= 0) {
+                        snapshot();
+                        cp.layers.erase(cp.layers.begin() + edSel);
+                        edSel = -1;
+                        cfg.save();
+                    } else if ((k == VK_LEFT || k == VK_RIGHT || k == VK_UP || k == VK_DOWN) && edSel >= 0) {
+                        snapshot();
+                        const int st = e.ctrl ? 10 : 1;
+                        CompoLayer& l = cp.layers[size_t(edSel)];
+                        l.x += k == VK_LEFT ? -st : k == VK_RIGHT ? st : 0;
+                        l.y += k == VK_UP ? -st : k == VK_DOWN ? st : 0;
+                        fixLayer(l);
+                        cfg.save();
+                    }
+                    continue;
+                }
+                if (e.type == Ev::Move || e.type == Ev::Up) {
+                    if (!edDrag || edSel < 0) continue;
+                    CompoLayer& l = cp.layers[size_t(edSel)];
+                    const int px = int(std::lround(float(e.x - kECanvas.left) / sc)), py = int(std::lround(float(e.y - kECanvas.top) / sc));
+                    const int dx = px - edX0, dy = py - edY0;
+                    const CompoLayer& s0 = edStart;
+                    edGuideX = edGuideY = -1;
+                    if (edDrag == 1) {
+                        l.x = s0.x + dx;
+                        l.y = s0.y + dy;
+                        if (edSnap) {   // magnétisme : bords et centres de l'image, des zones sûres et des autres couches
+                            std::vector<int> tx{0, W / 2, W}, ty{0, H / 2, H};
+                            if (edSafe) { tx.push_back(W / 20); tx.push_back(W - W / 20); ty.push_back(H / 20); ty.push_back(H - H / 20); }
+                            for (int q = 0; q < int(cp.layers.size()); ++q) {
+                                if (q == edSel || !cp.layers[size_t(q)].vis) continue;
+                                const CompoLayer& o = cp.layers[size_t(q)];
+                                tx.push_back(o.x); tx.push_back(o.x + o.w); tx.push_back(o.x + o.w / 2);
+                                ty.push_back(o.y); ty.push_back(o.y + o.h); ty.push_back(o.y + o.h / 2);
+                            }
+                            const int th = int(10 / sc);
+                            int best = th + 1, adj = 0;
+                            for (int t : tx) for (int off : {0, l.w / 2, l.w}) if (std::abs(l.x + off - t) < best) { best = std::abs(l.x + off - t); adj = t - (l.x + off); edGuideX = t; }
+                            if (best <= th) l.x += adj; else edGuideX = -1;
+                            best = th + 1; adj = 0;
+                            for (int t : ty) for (int off : {0, l.h / 2, l.h}) if (std::abs(l.y + off - t) < best) { best = std::abs(l.y + off - t); adj = t - (l.y + off); edGuideY = t; }
+                            if (best <= th) l.y += adj; else edGuideY = -1;
+                        }
+                    } else if (edDrag <= 5) {   // coin : proportions gardées, coin opposé fixe
+                        const bool left = edDrag == 2 || edDrag == 5, top = edDrag == 2 || edDrag == 3;
+                        int nw = std::max(32, s0.w + (left ? -dx : dx));
+                        if (s0.h > 0 && s0.w > 0) {
+                            const int nhy = std::max(18, s0.h + (top ? -dy : dy));
+                            nw = std::max(nw, nhy * s0.w / s0.h);   // suit le plus grand des deux mouvements
+                            if (std::abs(dx) * s0.h < std::abs(dy) * s0.w) nw = std::max(32, nhy * s0.w / s0.h);
+                            else nw = std::max(32, s0.w + (left ? -dx : dx));
+                        }
+                        const int nh = std::max(18, nw * s0.h / std::max(1, s0.w));
+                        l.w = nw;
+                        l.h = nh;
+                        l.x = left ? s0.x + s0.w - nw : s0.x;
+                        l.y = top ? s0.y + s0.h - nh : s0.y;
+                    } else {
+                        if (edDrag == 6) { l.y = std::min(s0.y + dy, s0.y + s0.h - 18); l.h = s0.y + s0.h - l.y; }
+                        if (edDrag == 7) l.w = std::max(32, s0.w + dx);
+                        if (edDrag == 8) l.h = std::max(18, s0.h + dy);
+                        if (edDrag == 9) { l.x = std::min(s0.x + dx, s0.x + s0.w - 32); l.w = s0.x + s0.w - l.x; }
+                    }
+                    fixLayer(l);
+                    if (e.type == Ev::Up) {
+                        edDrag = 0;
+                        edGuideX = edGuideY = -1;
+                        if (l.x == s0.x && l.y == s0.y && l.w == s0.w && l.h == s0.h && !edUndo.empty()) edUndo.pop_back();   // simple clic : rien n'a changé
+                        else cfg.save();
+                    }
+                    continue;
+                }
+                if (e.type != Ev::Down) continue;
+                const int x = e.x, y = e.y;
+                if (edField >= 0 && !inside(edFieldRect(edField), x, y)) applyField();
+                if (inside(kEBack, x, y)) { edView = false; edSel = -1; chromeDirty = true; continue; }
+                if (inside(kEName, x, y)) { edCompo = (edCompo + 1) % int(cfg.compos.size()); edSel = -1; edUndo.clear(); continue; }
+                if (inside(kENew, x, y)) { openEditor(cams, -1); say(L"Nouvelle scène : " + cfg.compos[size_t(edCompo)].name); continue; }
+                if (inside(kEAlign, x, y)) {
+                    if (edSel < 0) { say(L"Sélectionnez d'abord une couche"); continue; }
+                    snapshot();
+                    CompoLayer& l = cp.layers[size_t(edSel)];
+                    const int mx = edSafe ? W / 20 : 0, my = edSafe ? H / 20 : 0;
+                    switch (edAlign) {
+                        case 0: l.x = (W - l.w) / 2; l.y = (H - l.h) / 2; break;
+                        case 1: l.x = mx; break;
+                        case 2: l.x = W - mx - l.w; break;
+                        case 3: l.y = my; break;
+                        case 4: l.y = H - my - l.h; break;
+                        default: l.x = W - W / 20 - l.w; l.y = H - H / 16 - l.h; break;
+                    }
+                    fixLayer(l);
+                    edAlign = (edAlign + 1) % 6;
+                    cfg.save();
+                    continue;
+                }
+                if (inside(kESnap, x, y)) { edSnap = !edSnap; continue; }
+                if (inside(kESafe, x, y)) { edSafe = !edSafe; continue; }
+                if (inside(kEUndo, x, y)) { undo(); continue; }
+                if (inside(kEDel, x, y)) {
+                    const auto tn = std::chrono::steady_clock::now();
+                    if (tn - edDelArm > std::chrono::seconds(4)) { edDelArm = tn; say(L"Cliquez encore pour supprimer « " + cp.name + L" »"); continue; }
+                    edDelArm = tn - std::chrono::seconds(10);
+                    const std::wstring nm = cp.name;
+                    compoTex.erase(compoId(cp));
+                    cfg.scenes.erase(std::remove_if(cfg.scenes.begin(), cfg.scenes.end(), [&](const Scene& s) { return s.source == nm; }), cfg.scenes.end());
+                    cfg.compos.erase(cfg.compos.begin() + edCompo);
+                    cfg.save();
+                    syncCompos();
+                    edCompo = 0; edSel = -1; edUndo.clear();
+                    logEvent(L"Scène composée supprimée : " + nm);
+                    if (cfg.compos.empty()) { edView = false; chromeDirty = true; }
+                    continue;
+                }
+                if (inside(kEPvw, x, y)) {
+                    const int ci = indexById(cams, compoId(cp));
+                    if (ci < 0) { say(L"Scène en préparation, réessayez"); continue; }
+                    if (proMode) { pvw = ci; say(cp.name + L" en PREVIEW"); }
+                    else if (ci != pgm) { startTransition(ci, cfg.trans, cfg.autoMs); say(cp.name + L" à l'antenne"); }
+                    continue;
+                }
+                if (inside(kEGlobal0, x, y)) { logoOn = !logoOn; continue; }
+                if (inside(kEGlobal1, x, y)) { setTitle(!titleOn); continue; }
+                if (inside(kEBg, x, y)) { snapshot(); cp.bg = (cp.bg + 1) % kCompoBgCount; cfg.save(); continue; }
+                if (inside(kEAdd, x, y)) {
+                    const auto names = srcNames();
+                    if (names.empty()) { say(L"Aucune source à ajouter"); continue; }
+                    std::wstring pick = names[0];
+                    for (auto& nm : names) {
+                        bool used = false;
+                        for (auto& l : cp.layers) used |= l.src == nm;
+                        if (!used) { pick = nm; break; }
+                    }
+                    snapshot();
+                    CompoLayer l;
+                    l.src = pick; l.x = 480; l.y = 270; l.w = 960; l.h = 540;
+                    cp.layers.push_back(l);
+                    edSel = int(cp.layers.size()) - 1;
+                    cfg.save();
+                    continue;
+                }
+                if (edSel >= 0 && (inside(kEDup, x, y) || inside(kEUp, x, y) || inside(kEDown, x, y) || inside(kERemove, x, y))) {
+                    snapshot();
+                    if (inside(kEDup, x, y)) {
+                        CompoLayer c = cp.layers[size_t(edSel)];
+                        c.x += 40; c.y += 40;
+                        fixLayer(c);
+                        cp.layers.insert(cp.layers.begin() + edSel + 1, c);
+                        ++edSel;
+                    } else if (inside(kEUp, x, y)) {
+                        if (edSel + 1 < int(cp.layers.size())) { std::swap(cp.layers[size_t(edSel)], cp.layers[size_t(edSel + 1)]); ++edSel; } else edUndo.pop_back();
+                    } else if (inside(kEDown, x, y)) {
+                        if (edSel > 0) { std::swap(cp.layers[size_t(edSel)], cp.layers[size_t(edSel - 1)]); --edSel; } else edUndo.pop_back();
+                    } else {
+                        cp.layers.erase(cp.layers.begin() + edSel);
+                        edSel = -1;
+                    }
+                    cfg.save();
+                    continue;
+                }
+                bool done = false;
+                for (int k = 0; k < kERows && k < int(cp.layers.size()); ++k) {
+                    const RECT r = edRow(k);
+                    if (!inside(r, x, y)) continue;
+                    const int li = int(cp.layers.size()) - 1 - k;
+                    edSel = li;
+                    if (x > r.right - 44) { snapshot(); cp.layers[size_t(li)].vis = !cp.layers[size_t(li)].vis; cfg.save(); }
+                    done = true;
+                }
+                if (done) continue;
+                for (int k = 0; k < 6; ++k)
+                    if (inside(edPreset(k), x, y)) {
+                        snapshot();
+                        cp.layers = compoPreset(k, srcNames());
+                        edSel = -1;
+                        cfg.save();
+                        say(std::wstring(L"Disposition : ") + kPresetNames[k]);
+                        done = true;
+                    }
+                if (done) continue;
+                if (edSel >= 0) {
+                    CompoLayer& l = cp.layers[size_t(edSel)];
+                    if (inside(kESrc, x, y)) {
+                        const auto names = srcNames();
+                        if (names.empty()) continue;
+                        size_t q = 0;
+                        while (q < names.size() && names[q] != l.src) ++q;
+                        snapshot();
+                        l.src = names[q < names.size() ? (q + 1) % names.size() : 0];
+                        cfg.save();
+                        continue;
+                    }
+                    for (int f = 0; f < 9; ++f) if (inside(edFieldRect(f), x, y)) { if (edField != f) focusField(f); done = true; }
+                    if (done) continue;
+                    if (inside(kEVis, x, y)) { snapshot(); l.vis = !l.vis; cfg.save(); continue; }
+                    if (inside(kEFull, x, y)) { snapshot(); l.x = l.y = 0; l.w = W; l.h = H; l.ct = l.cb = l.cl = l.cr = 0; cfg.save(); continue; }
+                    if (inside(kENoCrop, x, y)) { snapshot(); l.ct = l.cb = l.cl = l.cr = 0; cfg.save(); continue; }
+                    if (inside(kEFill, x, y)) {   // rogne la source pour qu'elle remplisse le cadre sans déformation
+                        snapshot();
+                        const double r = double(l.w) / double(l.h), src = double(W) / double(H);
+                        l.ct = l.cb = l.cl = l.cr = 0;
+                        if (r < src) l.cl = l.cr = int((W - H * r) / 2);
+                        else l.ct = l.cb = int((H - W / r) / 2);
+                        cfg.save();
+                        continue;
+                    }
+                }
+                if (inside(kECanvas, x, y) || (edSel >= 0 && inside(grow(kECanvas, 12), x, y))) {
+                    int hit = 0;
+                    if (edSel >= 0)
+                        for (int k = 2; k <= 9 && !hit; ++k) {
+                            float hx, hy;
+                            edHandle(cp.layers[size_t(edSel)], k, hx, hy);
+                            if (std::abs(float(x) - hx) <= 10 && std::abs(float(y) - hy) <= 10) hit = k;
+                        }
+                    const int px = int(std::lround(float(x - kECanvas.left) / sc)), py = int(std::lround(float(y - kECanvas.top) / sc));
+                    if (!hit) {
+                        int sel = -1;
+                        for (int q = int(cp.layers.size()) - 1; q >= 0 && sel < 0; --q) {
+                            const CompoLayer& l = cp.layers[size_t(q)];
+                            if (l.vis && px >= l.x && px < l.x + l.w && py >= l.y && py < l.y + l.h) sel = q;
+                        }
+                        edSel = sel;
+                        if (sel >= 0) hit = 1;
+                    }
+                    if (hit) {
+                        snapshot();
+                        edDrag = hit;
+                        edX0 = px;
+                        edY0 = py;
+                        edStart = cp.layers[size_t(edSel)];
+                    }
+                }
+                continue;
+            }
             if (supView) {   // ------------------------------------------------ écran Supervision & calibration
+                viewDirty = true;
                 if (e.type == Ev::Key && e.code == VK_ESCAPE) { if (calRun) calRun = false; else supView = false; chromeDirty = true; continue; }
                 if (e.type != Ev::Down) continue;
                 const int x = e.x, y = e.y;
@@ -4093,6 +4630,7 @@ int main(int argc, char** argv) {
                 else if (k == 'T' && e.ctrl) setTitle(!titleOn);
                 else if (k == 'B') ftb = !ftb;
                 else if (k == 'M') markNow(cams, pgm);
+                else if (k == 'E' && !e.ctrl) openEditor(cams, proMode ? pvw : pgm);
                 else if (k == VK_SPACE && proMode) cut();
                 else if (k == VK_RETURN && proMode) autoPvw();
                 else if (k == VK_ESCAPE && macRun >= 0) stopMacro();
@@ -4132,7 +4670,7 @@ int main(int argc, char** argv) {
                     const RECT& r = tiles[size_t(i)];
                     if (!inside(r, x, y)) continue;
                     hit = true;
-                    if (cams[size_t(i)].media && x > r.right - 34 && y < r.top + 34) {   // ✕ : retirer le média
+                    if (cams[size_t(i)].media && !cams[size_t(i)].compo && x > r.right - 34 && y < r.top + 34) {   // ✕ : retirer le média
                         if (!tr.active()) {
                             reg.remove(size_t(i));
                             if (i == pgm) pgmId.clear();
@@ -4187,6 +4725,8 @@ int main(int argc, char** argv) {
                         tr.type = cfg.trans == kCut ? kFade : cfg.trans;
                         tr.t = std::clamp(float(x - kPTrack.left) / float(kPTrack.right - kPTrack.left), 0.f, 1.f);
                     }
+                } else if (inside(kPCompose, x, y)) {
+                    openEditor(cams, pvw);
                 } else if (inside(kPAddScene, x, y)) {
                     if (n) { cfg.scenes.push_back({cams[size_t(pvw)].name, cams[size_t(pvw)].name, titleOn}); cfg.save(); say(L"Scène créée depuis PREVIEW"); }
                 } else if (inside(kPScenes, x, y)) {
@@ -4252,7 +4792,7 @@ int main(int argc, char** argv) {
                     } else if (inside(kPfl, x, y)) { for (auto& m : mixer.inputs) m->s.solo = false; }
                     int strip = 0;
                     for (int i = 0; i < n && strip < 13; ++i) {
-                        if (!cams[size_t(i)].main) continue;
+                        if (!cams[size_t(i)].main || cams[size_t(i)].compo) continue;
                         const RECT r = stripRect(strip++);
                         if (!inside(r, x, y)) continue;
                         if (y >= r.bottom - 34 && x < r.left + 56) { auto& mm = mixCh(cams[size_t(i)].name).s; mm.mute = !mm.mute; }
@@ -4480,7 +5020,14 @@ int main(int argc, char** argv) {
             auto p = c.video->takePcm();
             if (!p.data.empty() && p.channels) mixer.push16(mi.id, p.data.data(), p.data.size() / size_t(p.channels), p.rate, p.channels);
         }
-        if (n) mixer.setOnAir(narrow(cams[size_t(std::clamp(pgm, 0, n - 1))].name));
+        if (n) {   // une scène composée prend le son de sa couche du fond (la première source présente)
+            std::wstring air = cams[size_t(std::clamp(pgm, 0, n - 1))].name;
+            if (cams[size_t(std::clamp(pgm, 0, n - 1))].compo)
+                for (auto& c : cfg.compos)
+                    if (compoId(c) == cams[size_t(std::clamp(pgm, 0, n - 1))].id)
+                        for (auto& l : c.layers) if (l.vis && indexByName(l.src) >= 0) { air = l.src; break; }
+            mixer.setOnAir(narrow(air));
+        }
         mixer.afv = cfg.afv;
         soloIdx = -1;
         for (int i = 0; i < n; ++i)
@@ -4496,6 +5043,201 @@ int main(int argc, char** argv) {
 
         mark(5);
         gStage = 6;
+        if (edView && !cfg.compos.empty()) {   // ================================================ ÉDITEUR DE SCÈNE & COUCHES (maquette 04)
+            edCompo = std::clamp(edCompo, 0, int(cfg.compos.size()) - 1);
+            const Compo& cp = cfg.compos[size_t(edCompo)];
+            if (edSel >= int(cp.layers.size())) edSel = int(cp.layers.size()) - 1;
+            const float sc = float(kECanvas.right - kECanvas.left) / float(W);
+            auto cx = [&](int px) { return float(kECanvas.left) + float(px) * sc; };
+            auto cy = [&](int py) { return float(kECanvas.top) + float(py) * sc; };
+            const int ci = indexById(cams, compoId(cp));
+            const bool onAir = ci >= 0 && ci == pgm, onPvw = ci >= 0 && proMode && ci == pvw;
+            auto kindOf = [&](const std::wstring& nm) {
+                const int i = indexByName(nm);
+                if (i < 0) return std::wstring(L"absente");
+                return std::wstring(cams[size_t(i)].media ? L"Média" : L"Caméra");
+            };
+
+            if (viewDirty || compoTick % 6 == 0) {   // décor redessiné sur changement, sinon 10 fois/s
+            viewDirty = false;
+            ui.begin();
+            ui.clear(Color{0.035f, 0.04f, 0.05f, 1.f});
+            ui.fill(rf(0, 0, W, 72), Color{0.055f, 0.06f, 0.07f});
+            ui.fill(rf(0, 71, W, 72), line);
+            button(kEBack, L"← Régie", btn, colors::text);
+            button(kEName, L"Scène : " + cp.name + (cfg.compos.size() > 1 ? L"  ▸" : L""), btn, colors::text);
+            button(kENew, L"+ Nouvelle", btn, colors::text);
+            {
+                const std::wstring st = onAir ? L"À L'ANTENNE · EN DIRECT" : onPvw ? L"ÉDITION DANS PREVIEW" : L"HORS ANTENNE";
+                const Color fg = onAir ? red : onPvw ? green : colors::dim, bgc = onAir ? redDeep : onPvw ? greenDeep : btn;
+                const float w = ui.measure(st, Font::Label) + 28;
+                ui.fill(rf(592, 20, 592 + w, 52), bgc, 6);
+                ui.text(st, rf(592, 20, 592 + w, 52), Font::Label, fg, Align::Center);
+            }
+            button(kEAlign, std::wstring(L"Aligner : ") + kAlignNames[edAlign], btn, edSel >= 0 ? colors::text : colors::dim, Font::Body);
+            button(kESnap, L"Magnétisme", edSnap ? Color{0.08f, 0.14f, 0.3f} : btn, colors::text, Font::Button, edSnap ? blue : line);
+            button(kESafe, L"Zones sûres", edSafe ? Color{0.08f, 0.14f, 0.3f} : btn, colors::text, Font::Button, edSafe ? blue : line);
+            button(kEUndo, L"Annuler", btn, edUndo.empty() ? colors::dim : colors::text);
+            const bool armed = std::chrono::steady_clock::now() - edDelArm < std::chrono::seconds(4);
+            button(kEDel, armed ? L"Confirmer ?" : L"Supprimer la scène", armed ? redDeep : btn, armed ? red : colors::text, Font::Button, armed ? red : line);
+            button(kEPvw, proMode ? L"Envoyer en PVW" : L"Mettre à l'antenne", Color{0.13f, 0.7f, 0.36f}, Color{0.02f, 0.08f, 0.04f}, Font::Button, Color{0.13f, 0.7f, 0.36f});
+
+            // ---- couches
+            card(kELeft);
+            label(L"COUCHES GLOBALES (TOUTES SCÈNES)", 30, 96, 320);
+            auto globalRow = [&](const RECT& r, const std::wstring& nm, bool on) {
+                ui.fill(rf(r), Color{0.07f, 0.075f, 0.09f}, 8);
+                ui.text(nm, rf(float(r.left) + 14, float(r.top), float(r.right) - 90, float(r.bottom)), Font::Body, colors::text);
+                ui.text(on ? L"affiché" : L"masqué", rf(float(r.right) - 90, float(r.top), float(r.right) - 12, float(r.bottom)), Font::Small, on ? green : colors::dim, Align::Right);
+            };
+            globalRow(kEGlobal0, L"Logo " + (cfg.logoPath.empty() ? cfg.logoText : cfg.logoPath.substr(cfg.logoPath.find_last_of(L"\\/") + 1)), logoOn);
+            globalRow(kEGlobal1, L"Titre — " + cfg.titleName, titleOn);
+            label(L"COUCHES DE LA SCÈNE", 30, 226, 320);
+            for (int k = 0; k < kERows && k < int(cp.layers.size()); ++k) {
+                const RECT r = edRow(k);
+                const int li = int(cp.layers.size()) - 1 - k;
+                const CompoLayer& l = cp.layers[size_t(li)];
+                const bool sel = li == edSel;
+                ui.fill(rf(r), sel ? Color{0.08f, 0.13f, 0.25f} : Color{0.07f, 0.075f, 0.09f}, 8);
+                if (sel) ui.frame(rf(r), blue, 1.5f, 8);
+                const std::wstring kind = kindOf(l.src);
+                ui.text(l.src.empty() ? L"(sans source)" : l.src, rf(float(r.left) + 14, float(r.top), float(r.right) - 130, float(r.bottom)), Font::Body,
+                        l.vis ? colors::text : colors::dim);
+                ui.text(kind, rf(float(r.right) - 130, float(r.top), float(r.right) - 48, float(r.bottom)), Font::Small, kind == L"absente" ? amber : colors::dim, Align::Right);
+                ui.text(l.vis ? L"◉" : L"○", rf(float(r.right) - 44, float(r.top), float(r.right), float(r.bottom)), Font::Body, l.vis ? colors::text : colors::dim, Align::Center);
+            }
+            if (cp.layers.empty()) ui.textBlock(L"Aucune couche : choisissez une disposition ou « + Couche ».", rf(30, 256, 344, 330), Font::Small, colors::dim);
+            const Color selFg = edSel >= 0 ? colors::text : colors::dim;
+            button(kEUp, L"Monter", btn, selFg, Font::Body);
+            button(kEDown, L"Descendre", btn, selFg, Font::Body);
+            button(kERemove, L"Retirer", btn, selFg, Font::Body);
+            button(kEAdd, L"+ Couche", btn, colors::text);
+            button(kEDup, L"Dupliquer", btn, selFg);
+            {
+                ui.fill(rf(kEBg), Color{0.07f, 0.075f, 0.09f}, 8);
+                const float* b = kCompoBg[std::clamp(cp.bg, 0, kCompoBgCount - 1)];
+                ui.fill(rf(float(kEBg.left) + 12, float(kEBg.top) + 11, float(kEBg.left) + 32, float(kEBg.top) + 31), Color{b[0], b[1], b[2], 1}, 4);
+                ui.frame(rf(float(kEBg.left) + 12, float(kEBg.top) + 11, float(kEBg.left) + 32, float(kEBg.top) + 31), line, 1.f, 4);
+                ui.text(std::wstring(L"Fond ") + kCompoBgNames[std::clamp(cp.bg, 0, kCompoBgCount - 1)], rf(float(kEBg.left) + 44, float(kEBg.top), float(kEBg.right) - 80, float(kEBg.bottom)), Font::Body, colors::text);
+                ui.text(L"Couleur", rf(float(kEBg.right) - 90, float(kEBg.top), float(kEBg.right) - 12, float(kEBg.bottom)), Font::Small, colors::dim, Align::Right);
+            }
+
+            // ---- image (la vidéo est posée après le décor)
+            card(kECard);
+            ui.fill(rf(kECanvas), Color{0, 0, 0, 1});
+
+            // ---- dispositions
+            card(kELayouts);
+            label(L"DISPOSITIONS MULTICAMÉRAS", 388, 750, 500);
+            static const std::vector<std::wstring> kDemo{L"a", L"b", L"c", L"d", L"e", L"f"};
+            for (int k = 0; k < 6; ++k) {
+                const RECT r = edPreset(k);
+                ui.fill(rf(r), Color{0.07f, 0.075f, 0.09f}, 10);
+                ui.frame(rf(r), line, 1.f, 10);
+                const float tx = float(r.left) + 10, ty = float(r.top) + 10, tw = float(r.right - r.left) - 20, ts = tw / float(W);
+                ui.fill(rf(tx, ty, tx + tw, ty + float(H) * ts), Color{0.1f, 0.11f, 0.13f}, 4);
+                const auto ls = compoPreset(k, kDemo);
+                for (size_t q = 0; q < ls.size(); ++q) {
+                    const CompoLayer& l = ls[q];
+                    const bool big = k == 4 && q == 0;
+                    ui.fill(rf(tx + float(l.x) * ts, ty + float(l.y) * ts, tx + float(l.x + l.w) * ts, ty + float(l.y + l.h) * ts),
+                            big ? Color{0.88f, 0.89f, 0.92f, 1} : q == 0 && k == 0 ? Color{0.2f, 0.21f, 0.25f, 1} : Color{0.3f, 0.32f, 0.37f, 1}, 2);
+                }
+                ui.textBlock(kPresetNames[k], rf(float(r.left) + 6, ty + float(H) * ts + 4, float(r.right) - 6, float(r.bottom) - 2), Font::Small, colors::text);
+            }
+            if (std::chrono::steady_clock::now() < statusUntil) ui.text(status, rf(kEHelp), Font::Body, amber, Align::Center);
+            else
+                ui.textBlock(L"Glisser : déplacer · coins : agrandir (proportions gardées) · côtés : étirer · flèches : 1 px (Ctrl : 10 px)\n"
+                             L"Suppr : retirer la couche · Ctrl+D : dupliquer · Ctrl+Z : annuler · Échap : désélectionner. Tout est enregistré dans le projet.",
+                             rf(float(kEHelp.left) + 16, float(kEHelp.top) + 10, float(kEHelp.right) - 16, float(kEHelp.bottom)), Font::Small, colors::dim);
+
+            // ---- réglages de la couche
+            card(kERight);
+            if (edSel < 0) {
+                label(L"COUCHE", 1520, 96);
+                ui.textBlock(L"Choisissez une couche dans la liste ou cliquez dans l'image pour régler sa position, sa taille, son opacité et son rognage.",
+                             rf(1520, 126, 1890, 260), Font::Body, colors::dim);
+            } else {
+                const CompoLayer& l = cp.layers[size_t(edSel)];
+                label(L"SOURCE", 1520, 96);
+                ui.fill(rf(kESrc), ui_colors::field, 8);
+                ui.frame(rf(kESrc), line, 1.5f, 8);
+                ui.text(l.src + L"  · " + kindOf(l.src), rf(float(kESrc.left) + 14, float(kESrc.top), float(kESrc.right) - 40, float(kESrc.bottom)), Font::Body, colors::text);
+                ui.text(L"▸", rf(float(kESrc.right) - 36, float(kESrc.top), float(kESrc.right) - 8, float(kESrc.bottom)), Font::Body, colors::dim, Align::Center);
+                label(L"TRANSFORMATION", 1520, 172);
+                static const wchar_t* const fnames[9] = {L"X", L"Y", L"Largeur", L"Hauteur", L"Opacité %", L"H", L"B", L"G", L"D"};
+                const int vals[9] = {l.x, l.y, l.w, l.h, l.op, l.ct, l.cb, l.cl, l.cr};
+                for (int f = 0; f < 9; ++f) {
+                    const RECT r = edFieldRect(f);
+                    ui.text(fnames[f], rf(float(r.left), float(r.top) - 26, float(r.right), float(r.top) - 2), Font::Small, colors::dim);
+                    field(r, edField == f ? edBuf : std::to_wstring(vals[f]), edField == f, Font::Mono);
+                }
+                ui.text(L"Visibilité", rf(float(kEVis.left), float(kEVis.top) - 26, float(kEVis.right), float(kEVis.top) - 2), Font::Small, colors::dim);
+                button(kEVis, l.vis ? L"Visible" : L"Masquée", l.vis ? btn : Color{0.17f, 0.12f, 0.03f}, l.vis ? colors::text : amber, Font::Body);
+                label(L"ROGNAGE (PIXELS DE LA SOURCE)", 1520, 436, 370);
+                button(kEFill, L"Remplir le cadre", btn, colors::text, Font::Body);
+                button(kEFull, L"Plein cadre", btn, colors::text, Font::Body);
+                button(kENoCrop, L"Sans rognage", btn, colors::text, Font::Body);
+                ui.textBlock(L"« Remplir le cadre » rogne la source pour qu'elle remplisse la couche sans être déformée. "
+                             L"Clic sur un champ, tapez la valeur, Entrée (Tab : champ suivant).",
+                             rf(1520, 660, 1890, 780), Font::Small, colors::dim);
+            }
+            ui.end();
+            ++chromeCount;
+            }
+            gpu.ctx->CopyResource(uiTex.Get(), chromeTex.Get());
+            if (ci >= 0 && pgmFrames[size_t(ci)]) comp.blit(*pgmFrames[size_t(ci)], uiTex.Get(), kECanvas);
+            over.begin();
+            if (onAir || onPvw) {
+                const D2D1_RECT_F b = rf(float(kECanvas.left), float(kECanvas.top), float(kECanvas.left) + 64, float(kECanvas.top) + 30);
+                over.fill(b, onAir ? red : green, 4);
+                over.text(onAir ? L"PGM" : L"PVW", b, Font::Button, Color{0.02f, 0.03f, 0.04f, 1}, Align::Center);
+            }
+            over.frame(rf(kECanvas), onAir ? red : onPvw ? green : line, 2.f);
+            if (edSafe) {   // zones sûres : action 90 %, titres 80 %
+                over.frame(rf(cx(W / 20), cy(H / 20), cx(W - W / 20), cy(H - H / 20)), Color{1, 1, 1, 0.45f}, 1.f);
+                over.frame(rf(cx(W / 10), cy(H / 10), cx(W - W / 10), cy(H - H / 10)), Color{1, 0.8f, 0.3f, 0.45f}, 1.f);
+            }
+            for (int q = 0; q < int(cp.layers.size()); ++q) {
+                const CompoLayer& l = cp.layers[size_t(q)];
+                if (q == edSel) continue;
+                over.frame(rf(cx(l.x), cy(l.y), cx(l.x + l.w), cy(l.y + l.h)), Color{1, 1, 1, l.vis ? 0.18f : 0.08f}, 1.f);
+                if (indexByName(l.src) < 0)
+                    over.text(l.src + L" absente", rf(cx(l.x), cy(l.y), cx(l.x + l.w), cy(l.y + l.h)), Font::Small, amber, Align::Center);
+            }
+            const Color mag{0.85f, 0.4f, 0.9f, 0.9f};
+            if (edGuideX >= 0) over.line(rf(cx(edGuideX), float(kECanvas.top), cx(edGuideX), float(kECanvas.bottom)), mag, 1.f);
+            if (edGuideY >= 0) over.line(rf(float(kECanvas.left), cy(edGuideY), float(kECanvas.right), cy(edGuideY)), mag, 1.f);
+            if (edSel >= 0) {
+                const CompoLayer& l = cp.layers[size_t(edSel)];
+                over.frame(rf(cx(l.x), cy(l.y), cx(l.x + l.w), cy(l.y + l.h)), blue, 2.f);
+                for (int k = 2; k <= 9; ++k) {
+                    float hx, hy;
+                    edHandle(l, k, hx, hy);
+                    over.fill(rf(hx - 6, hy - 6, hx + 6, hy + 6), Color{1, 1, 1, 1}, 2);
+                    over.frame(rf(hx - 6, hy - 6, hx + 6, hy + 6), blue, 2.f, 2);
+                }
+                const std::wstring tag = std::to_wstring(l.w) + L" × " + std::to_wstring(l.h) + L"  ·  x " + std::to_wstring(l.x) + L"  y " + std::to_wstring(l.y);
+                const float tw = over.measure(tag, Font::Mono) + 20;
+                float tx = std::clamp(cx(l.x), float(kECanvas.left), float(kECanvas.right) - tw), ty = cy(l.y + l.h) + 10;
+                if (ty + 30 > float(kECard.bottom) - 4) ty = cy(l.y) - 40;
+                over.fill(rf(tx, ty, tx + tw, ty + 30), blue, 5);
+                over.text(tag, rf(tx, ty, tx + tw, ty + 30), Font::Mono, colors::text, Align::Center);
+            }
+            over.end();
+            {
+                ComPtr<ID3D11Texture2D> back;
+                swap->GetBuffer(0, IID_PPV_ARGS(&back));
+                gpu.ctx->CopyResource(back.Get(), uiTex.Get());
+                swap->Present(1, 0);
+            }
+            if (n) { pgmId = cams[size_t(std::clamp(pgm, 0, n - 1))].id; pvwId = cams[size_t(std::clamp(pvw, 0, n - 1))].id; }
+            mark(7);
+            gStage = 8;
+            perSecond();
+            continue;
+        }
+
         if (supView) {   // ================================================ SUPERVISION & CALIBRATION (maquette 09)
             const auto tnow = std::chrono::steady_clock::now();
             std::vector<int> camIdx;
@@ -4575,6 +5317,8 @@ int main(int argc, char** argv) {
                 }
             }
 
+            if (viewDirty || calRun || compoTick % 6 == 0) {   // décor redessiné sur changement (à chaque image pendant la calibration)
+            viewDirty = false;
             ui.begin();
             ui.clear(Color{0.035f, 0.04f, 0.05f, 1.f});
             ui.fill(rf(0, 0, W, 76), Color{0.055f, 0.06f, 0.07f});
@@ -4790,6 +5534,7 @@ int main(int argc, char** argv) {
             if (events.empty()) ui.text(L"Rien pour l'instant.", rf(1260, 830, 1896, 862), Font::Small, colors::dim);
             ui.end();
             ++chromeCount;
+            }
             gpu.ctx->CopyResource(uiTex.Get(), chromeTex.Get());
             ComPtr<ID3D11Texture2D> back;
             swap->GetBuffer(0, IID_PPV_ARGS(&back));
@@ -5064,9 +5809,9 @@ int main(int argc, char** argv) {
             // ---- raccourcis
             card(kKShort);
             label(L"RACCOURCIS DE LA RÉGIE", 1528, 444, 360);
-            const wchar_t* sc[][2] = {{L"1 – 9", L"Source en PREVIEW"}, {L"Ctrl + 1 – 9", L"CUT direct"}, {L"Espace", L"CUT"}, {L"Entrée", L"AUTO"},
+            const wchar_t* sc[][2] = {{L"1 – 9", L"Source en PREVIEW"}, {L"Ctrl + 1 – 9", L"CUT direct"}, {L"Espace · Entrée", L"CUT · AUTO"},
                                       {L"B", L"Fondu au noir"}, {L"Ctrl + R", L"Démarrer / arrêter REC"}, {L"Ctrl + T", L"Titre à l'antenne / retiré"},
-                                      {L"F1 – F4, F12", L"Macros"}, {L"F5 – F11", L"Scènes (PRO)"}, {L"Échap", L"Arrêter la macro"}};
+                                      {L"F1 – F4, F12", L"Macros"}, {L"F5 – F11", L"Scènes (PRO)"}, {L"E", L"Éditeur de scène"}, {L"Échap", L"Arrêter la macro"}};
             for (int k = 0; k < 10; ++k) {
                 const float yy = 482.f + float(k) * 54.f;
                 const float kw = ui.measure(sc[k][0], Font::Mono) + 20;
@@ -6128,6 +6873,7 @@ int main(int argc, char** argv) {
             if (cfg.scenes.empty())
                 ui.text(L"Une scène mémorise la source en PREVIEW et le titre.", rf(24, 120, 260, 170), Font::Small, colors::dim);
             button(kPAddScene, L"+ Scène", btn, colors::text);
+            button(kPCompose, L"Composer", btn, colors::text);
 
             // --- PREVIEW / PROGRAM
             ui.text(L"PREVIEW", rf(282, 64, 400, 94), Font::Label, green);
@@ -6171,7 +6917,7 @@ int main(int argc, char** argv) {
                 std::wstring left, right;
                 Color lc = colors::dim;
                 if (c.media) {
-                    left = c.video ? mmss(c.video->positionS()) + L" / " + mmss(c.video->durationS()) : L"Image";
+                    left = c.compo ? L"Scène composée · E : éditer" : c.video ? mmss(c.video->positionS()) + L" / " + mmss(c.video->durationS()) : L"Image";
                 } else {
                     const bool connected = c.main ? c.main->isConnected() : (c.proxy && c.proxy->isConnected());
                     if (!connected) { left = L"Reconnexion…"; lc = amber; }
@@ -6262,7 +7008,7 @@ int main(int argc, char** argv) {
             int strip = 0;
             for (int i = 0; i < n && strip < 13; ++i) {
                 const auto& c = cams[size_t(i)];
-                if (!c.main) continue;
+                if (!c.main || c.compo) continue;
                 const RECT r = stripRect(strip++);
                 const bool muted = mixCh(c.name).s.mute, src = cfg.afv ? i == pgm : !muted;
                 ui.fill(rf(r), src ? Color{0.10f, 0.12f, 0.17f} : Color{0.07f, 0.075f, 0.09f}, 8);
@@ -6385,7 +7131,7 @@ int main(int argc, char** argv) {
             over.text((pro ? L"" : std::to_wstring(i + 1) + L"  ") + c.name, rf(float(r.left) + 10, float(r.bottom) - 30, float(r.right) - 6, float(r.bottom)), Font::Label, colors::text);
             if (i == pgm) obadge(float(r.left), float(r.top), L"PGM", red);
             else if (pro && i == pvw) obadge(float(r.left), float(r.top), L"PVW", green);
-            if (c.media) {
+            if (c.media && !c.compo) {
                 const D2D1_RECT_F x = rf(float(r.right) - 32, float(r.top) + 2, float(r.right) - 2, float(r.top) + 32);
                 over.fill(x, Color{0, 0, 0, 0.6f}, 6);
                 over.text(L"✕", x, Font::Small, colors::text, Align::Center);
