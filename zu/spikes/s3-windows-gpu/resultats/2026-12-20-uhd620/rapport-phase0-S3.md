@@ -241,7 +241,25 @@ Dans la prise « mesure 3 », la hausse du retard à l'arrivée (+163 ms) est ex
 - Tampon SRT entre 233 et 245 ms en régime normal ; côté téléphone, encodeur à 27 ms et file d'envoi vide pendant toute la session.
 - L'arrêt inexpliqué du § 10.2 ne s'est pas reproduit.
 
-**Prochaine étape réseau** : tester en 5 GHz ou avec le téléphone près du routeur, pour séparer l'effet du Wi-Fi de celui des réglages.
+### 10.4 Téléphone près du routeur (10 minutes)
+
+Le test en 5 GHz est impossible : le routeur TP-Link n'émet qu'en 2,4 GHz (canal 6, partagé avec des voisins) et la clé Wi-Fi USB du PC (Realtek RTL8188EU) ne gère que 802.11b/g/n en 2,4 GHz. Aucun câble Ethernet n'était disponible. Le téléphone a donc été posé près du routeur, mais son signal n'a guère changé (−63 dBm contre −64). Fichiers `telephone/session10_pres*`.
+
+| | Session 10 min (§ 10.3) | Près du routeur |
+|---|---|---|
+| Retard à l'arrivée moyen | 10,2 ms | 7,6 ms |
+| Pic de retard | 1 514 ms | 1 043 ms |
+| Secondes au-dessus de 100 ms de retard | 5 | 4 |
+| Secondes avec RTT > 100 ms | 19 | 6 |
+| Paquets SRT perdus | 1 615 | 1 166 |
+| Pertes TS / PES jetés | 41 / 21 | 41 / 14 |
+| Images jetées par l'encodeur PROGRAM | 85 | 46 |
+
+Le gain est faible, et le signal du téléphone n'a pas vraiment changé. Les coupures d'environ 1 s demeurent : elles ne viennent pas surtout du signal du téléphone. Restent suspects la clé USB 2,4 GHz du PC (chaque paquet traverse deux fois le même canal) et l'encombrement du canal 6. Dans les deux cas, le retard revient à 6 ms aussitôt après la coupure.
+
+**À noter** : le réseau `TP-Link_2.4GHz_FA26C3` est ouvert (sans WPA2) ; les flux SRT ne sont pas chiffrés.
+
+**Prochaine étape réseau** : relier le PC au routeur par câble Ethernet, ou passer à un routeur et une carte Wi-Fi 5 GHz ; à défaut, essayer un autre canal 2,4 GHz (1 ou 11).
 
 ## Anomalies à examiner (sans gravité)
 
