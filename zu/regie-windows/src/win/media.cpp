@@ -81,62 +81,166 @@ bool VideoFileSource::open() {
     t->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
     t->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_NV12);
     hr = reader_->SetCurrentMediaType(DWORD(MF_SOURCE_READER_FIRST_VIDEO_STREAM), nullptr, t.Get());
-    if (FAILED(hr)) { std::printf("[média] %s : format vidéo non pris en charge (0x%08lX)\n", label_.c_str(), static_cast<unsigned long>(hr)); return false; }
-    ComPtr<IMFMediaType> cur;
-    reader_->GetCurrentMediaType(DWORD(MF_SOURCE_READER_FIRST_VIDEO_STREAM), &cur);
-    UINT32 w = 0, h = 0;
-    MFGetAttributeSize(cur.Get(), MF_MT_FRAME_SIZE, &w, &h);
-    width_ = int(w);
-    height_ = int(h);
-    // Zone utile (certaines vidéos 1080p sont codées en 1088 lignes)
-    MFVideoArea area{};
-    if (SUCCEEDED(cur->GetBlob(MF_MT_MINIMUM_DISPLAY_APERTURE, reinterpret_cast<UINT8*>(&area), sizeof area, nullptr))) {
-        width_ = int(area.Area.cx);
-        height_ = int(area.Area.cy);
+    if (FAILED(hr)) {
+        audioOnly_ = true;   // pas d'image : peut-être un fichier son
+        reader_.Reset();
+    } else {
+        ComPtr<IMFMediaType> cur;
+        reader_->GetCurrentMediaType(DWORD(MF_SOURCE_READER_FIRST_VIDEO_STREAM), &cur);
+        UINT32 w = 0, h = 0;
+        MFGetAttributeSize(cur.Get(), MF_MT_FRAME_SIZE, &w, &h);
+        width_ = int(w);
+        height_ = int(h);
+        // Zone utile (certaines vidéos 1080p sont codées en 1088 lignes)
+        MFVideoArea area{};
+        if (SUCCEEDED(cur->GetBlob(MF_MT_MINIMUM_DISPLAY_APERTURE, reinterpret_cast<UINT8*>(&area), sizeof area, nullptr))) {
+            width_ = int(area.Area.cx);
+            height_ = int(area.Area.cy);
+        }
     }
+    // Son : un second lecteur, sortie PCM 16 bits (le mélangeur rééchantillonne)
+    if (SUCCEEDED(MFCreateSourceReaderFromURL(path_.c_str(), nullptr, &audioReader_))) {
+        audioReader_->SetStreamSelection(DWORD(MF_SOURCE_READER_ALL_STREAMS), FALSE);
+        audioReader_->SetStreamSelection(DWORD(MF_SOURCE_READER_FIRST_AUDIO_STREAM), TRUE);
+        ComPtr<IMFMediaType> at;
+        MFCreateMediaType(&at);
+        at->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio);
+        at->SetGUID(MF_MT_SUBTYPE, MFAudioFormat_PCM);
+        at->SetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE, 16);
+        if (SUCCEEDED(audioReader_->SetCurrentMediaType(DWORD(MF_SOURCE_READER_FIRST_AUDIO_STREAM), nullptr, at.Get()))) {
+            ComPtr<IMFMediaType> cur;
+            audioReader_->GetCurrentMediaType(DWORD(MF_SOURCE_READER_FIRST_AUDIO_STREAM), &cur);
+            pcm_.rate = int(MFGetAttributeUINT32(cur.Get(), MF_MT_AUDIO_SAMPLES_PER_SECOND, 0));
+            pcm_.channels = int(MFGetAttributeUINT32(cur.Get(), MF_MT_AUDIO_NUM_CHANNELS, 0));
+            hasAudio_ = pcm_.rate > 0 && pcm_.channels > 0;
+        }
+        if (!hasAudio_) audioReader_.Reset();
+    }
+    if (audioOnly_ && !hasAudio_) { std::printf("[média] %s : ni image ni son lisibles\n", label_.c_str()); return false; }
+    IMFSourceReader* any = reader_ ? reader_.Get() : audioReader_.Get();
     PROPVARIANT v;
     PropVariantInit(&v);
-    if (SUCCEEDED(reader_->GetPresentationAttribute(DWORD(MF_SOURCE_READER_MEDIASOURCE), MF_PD_DURATION, &v)))
-        durationS_ = double(v.uhVal.QuadPart) / 1e7;
+    if (SUCCEEDED(any->GetPresentationAttribute(DWORD(MF_SOURCE_READER_MEDIASOURCE), MF_PD_DURATION, &v))) durationS_ = double(v.uhVal.QuadPart) / 1e7;
     PropVariantClear(&v);
-    std::printf("[média] %s : %dx%d, %.1f s\n", label_.c_str(), width_, height_, durationS_);
+    std::printf("[média] %s : %dx%d, %.1f s%s%s\n", label_.c_str(), width_, height_, durationS_, hasAudio_ ? ", son" : "", audioOnly_ ? " (son seul)" : "");
+    if (audioOnly_) paused_ = true;   // un fichier son attend qu'on le lance (musique d'attente…)
+    if (audioOnly_) {   // image noire 1920x1080 pour un fichier son
+        D3D11_TEXTURE2D_DESC d{};
+        d.Width = 1920; d.Height = 1080; d.MipLevels = 1; d.ArraySize = 1;
+        d.Format = DXGI_FORMAT_B8G8R8A8_UNORM; d.SampleDesc.Count = 1; d.Usage = D3D11_USAGE_DEFAULT;
+        d.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
+        std::vector<uint32_t> px(size_t(1920) * 1080, 0xFF0B0D12);
+        D3D11_SUBRESOURCE_DATA init{px.data(), 1920 * 4, 0};
+        auto f = std::make_shared<DecodedFrame>();
+        if (SUCCEEDED(gpu_.device->CreateTexture2D(&d, &init, &f->texture))) {
+            f->width = 1920; f->height = 1080; f->rgb = true;
+            publish(f);
+        }
+    }
+    baseTime_ = std::chrono::steady_clock::now();
     connected_ = true;
-    thread_ = std::thread([this] { run(); });
+    if (reader_) thread_ = std::thread([this] { run(); });
+    if (audioReader_) audioThread_ = std::thread([this] { runAudio(); });
     return true;
 }
 
 void VideoFileSource::stop() {
     running_ = false;
     if (thread_.joinable()) thread_.join();
+    if (audioThread_.joinable()) audioThread_.join();
 }
 
+double VideoFileSource::clockPos() const {
+    std::lock_guard<std::mutex> lk(clockMu_);
+    if (paused_) return basePos_;
+    return basePos_ + std::chrono::duration<double>(std::chrono::steady_clock::now() - baseTime_).count();
+}
+double VideoFileSource::positionS() const { return std::clamp(clockPos(), 0.0, durationS_ > 0 ? durationS_ : 1e9); }
+
+void VideoFileSource::play() {
+    std::lock_guard<std::mutex> lk(clockMu_);
+    if (ended_) { ended_ = false; basePos_ = 0; seekTo_ = 0; ++gen_; }
+    if (!paused_) return;
+    baseTime_ = std::chrono::steady_clock::now();
+    paused_ = false;
+}
+void VideoFileSource::pause() {
+    std::lock_guard<std::mutex> lk(clockMu_);
+    if (paused_) return;
+    basePos_ += std::chrono::duration<double>(std::chrono::steady_clock::now() - baseTime_).count();
+    paused_ = true;
+}
+void VideoFileSource::seek(double s) {
+    std::lock_guard<std::mutex> lk(clockMu_);
+    s = std::clamp(s, 0.0, std::max(0.0, durationS_ - 0.05));
+    basePos_ = s;
+    baseTime_ = std::chrono::steady_clock::now();
+    ended_ = false;
+    seekTo_ = s;
+    ++gen_;
+}
+
+VideoFileSource::Pcm VideoFileSource::takePcm() {
+    std::lock_guard<std::mutex> lk(pcmMu_);
+    Pcm out;
+    out.rate = pcm_.rate;
+    out.channels = pcm_.channels;
+    if (pcm_.data.empty() || !pcm_.channels || !pcm_.rate) return out;
+    // Les décodeurs (MP3…) livrent parfois des paquets d'une demi-seconde : on ne donne que ce que l'horloge atteint (+80 ms).
+    const double ahead = clockPos() + 0.08 - pcmT0_;
+    if (ahead <= 0) return out;
+    const size_t frames = std::min(pcm_.data.size() / size_t(pcm_.channels), size_t(ahead * pcm_.rate));
+    const size_t n = frames * size_t(pcm_.channels);
+    out.data.assign(pcm_.data.begin(), pcm_.data.begin() + std::ptrdiff_t(n));
+    pcm_.data.erase(pcm_.data.begin(), pcm_.data.begin() + std::ptrdiff_t(n));
+    pcmT0_ += double(frames) / pcm_.rate;
+    return out;
+}
+
+namespace {
+void seekReader(IMFSourceReader* r, double s) {
+    PROPVARIANT p;
+    PropVariantInit(&p);
+    p.vt = VT_I8;
+    p.hVal.QuadPart = LONGLONG(s * 1e7);
+    r->SetCurrentPosition(GUID_NULL, p);
+}
+}  // namespace
+
 void VideoFileSource::run() {
-    using clock = std::chrono::steady_clock;
-    auto start = clock::now();
-    int64_t firstTs = -1;
+    int gen = gen_;
     while (running_) {
+        if (gen != gen_) { gen = gen_; seekReader(reader_.Get(), seekTo_); }
         DWORD idx = 0, flags = 0;
         LONGLONG ts = 0;
         ComPtr<IMFSample> s;
         const HRESULT hr = reader_->ReadSample(DWORD(MF_SOURCE_READER_FIRST_VIDEO_STREAM), 0, &idx, &flags, &ts, &s);
         if (FAILED(hr)) { std::printf("[média] %s : erreur de lecture 0x%08lX\n", label_.c_str(), static_cast<unsigned long>(hr)); break; }
-        if (flags & MF_SOURCE_READERF_ENDOFSTREAM) {   // en boucle
-            PROPVARIANT p;
-            PropVariantInit(&p);
-            p.vt = VT_I8;
-            p.hVal.QuadPart = 0;
-            reader_->SetCurrentPosition(GUID_NULL, p);
-            start = clock::now();
-            firstTs = -1;
+        if (flags & MF_SOURCE_READERF_ENDOFSTREAM) {
+            if (loop) seek(0);   // en boucle : les deux lecteurs repartent du début
+            else {               // arrêt sur la dernière image
+                {
+                    std::lock_guard<std::mutex> lk(clockMu_);
+                    basePos_ = durationS_;
+                    paused_ = true;
+                }
+                ended_ = true;
+                while (running_ && gen == gen_) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            }
             continue;
         }
         if (!s) continue;
-        if (firstTs < 0) { firstTs = ts; start = clock::now(); }
-        // Rythme réel : on attend l'instant de présentation de l'image.
-        const auto due = start + std::chrono::microseconds((ts - firstTs) / 10);
-        while (running_ && clock::now() < due) std::this_thread::sleep_for(std::min<clock::duration>(due - clock::now(), std::chrono::milliseconds(20)));
-        positionS_ = double(ts) / 1e7;
-
+        // Rythme réel : on attend que l'horloge du média atteigne l'image (en pause, on garde la première image).
+        const double t = double(ts) / 1e7;
+        bool shown = false;
+        for (;;) {
+            if (!running_ || gen != gen_) break;
+            const double now = clockPos();
+            if (now + 0.005 >= t) { shown = true; break; }
+            if (paused_ && !shown && t - now < 0.5) { shown = true; break; }   // image affichée après un saut en pause
+            std::this_thread::sleep_for(std::chrono::milliseconds(std::clamp(int((t - now) * 1000), 1, 20)));
+        }
+        if (!shown) continue;
         ComPtr<IMFMediaBuffer> b;
         ComPtr<IMFDXGIBuffer> db;
         if (FAILED(s->GetBufferByIndex(0, &b)) || FAILED(b.As(&db))) continue;   // pas de texture : décodage logiciel refusé
@@ -148,9 +252,57 @@ void VideoFileSource::run() {
         f->height = height_;
         f->pts90k = ts * 9 / 1000;
         publish(std::move(f));
+        // en pause : on attend la reprise ou un saut
+        while (running_ && paused_ && gen == gen_) std::this_thread::sleep_for(std::chrono::milliseconds(20));
     }
 }
 
+void VideoFileSource::runAudio() {
+    int gen = gen_;
+    while (running_) {
+        if (gen != gen_) { gen = gen_; seekReader(audioReader_.Get(), seekTo_); std::lock_guard<std::mutex> lk(pcmMu_); pcm_.data.clear(); }
+        if (paused_ || ended_) { std::this_thread::sleep_for(std::chrono::milliseconds(10)); continue; }
+        DWORD idx = 0, flags = 0;
+        LONGLONG ts = 0;
+        ComPtr<IMFSample> s;
+        if (const HRESULT hr = audioReader_->ReadSample(DWORD(MF_SOURCE_READER_FIRST_AUDIO_STREAM), 0, &idx, &flags, &ts, &s); FAILED(hr)) {
+            std::printf("[média] %s : erreur de lecture du son 0x%08lX\n", label_.c_str(), static_cast<unsigned long>(hr));
+            break;
+        }
+        if (flags & MF_SOURCE_READERF_ENDOFSTREAM) {
+            if (audioOnly_) {   // fichier son : c'est lui qui donne la fin
+                if (loop) seek(0);
+                else { { std::lock_guard<std::mutex> lk(clockMu_); basePos_ = durationS_; paused_ = true; } ended_ = true; }
+            }
+            while (running_ && gen == gen_) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            continue;
+        }
+        if (!s) continue;
+        const double t = double(ts) / 1e7;
+        // on livre le son 80 ms en avance sur l'horloge (le mélangeur garde sa propre réserve)
+        while (running_ && gen == gen_ && !paused_ && t > clockPos() + 0.08) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        if (gen != gen_ || paused_) continue;
+        if (t + 0.2 < clockPos()) continue;   // en retard (après un saut) : on jette
+        ComPtr<IMFMediaBuffer> b;
+        if (FAILED(s->ConvertToContiguousBuffer(&b))) continue;
+        BYTE* d = nullptr;
+        DWORD len = 0;
+        if (FAILED(b->Lock(&d, nullptr, &len))) continue;
+        {
+            std::lock_guard<std::mutex> lk(pcmMu_);
+            const auto* p = reinterpret_cast<const int16_t*>(d);
+            if (pcm_.data.empty()) pcmT0_ = t;
+            pcm_.data.insert(pcm_.data.end(), p, p + len / 2);
+            const size_t cap = size_t(pcm_.rate * pcm_.channels) * 2;   // 2 s au plus en attente
+            if (pcm_.data.size() > cap) {
+                const size_t drop = (pcm_.data.size() - cap) / size_t(pcm_.channels) * size_t(pcm_.channels);
+                pcm_.data.erase(pcm_.data.begin(), pcm_.data.begin() + std::ptrdiff_t(drop));
+                pcmT0_ += double(drop / size_t(pcm_.channels)) / pcm_.rate;
+            }
+        }
+        b->Unlock();
+    }
+}
 }  // namespace zu
 
 namespace zu {

@@ -178,6 +178,10 @@ struct Settings {
     std::vector<Dest> dests;         // diffusion en direct
     bool iso = true;                 // enregistrer aussi chaque caméra telle quelle (ISO)
     std::vector<std::string> mixLines;   // mélangeur audio (voir AudioMixer::save)
+    std::vector<std::wstring> media;   // fichiers médias du projet
+    std::vector<std::wstring> playlist;   // maquette 10
+    bool plAuto = true, plLoop = false;
+    std::wstring plEnd;              // fin de playlist : vide = rester sur le dernier, sinon nom de la source
     std::wstring opened;             // dernière ouverture "AAAA-MM-JJ HH:MM"
     int maxCams = 0;                 // caméras vues dans ce projet
     bool logoOnStart = false;        // logo affiché dès l'ouverture (« logo permanent »)
@@ -220,6 +224,11 @@ struct Settings {
             else if (k == "cameras") maxCams = _wtoi(v.c_str());
             else if (k == "logo_actif") logoOnStart = v == L"1";
             else if (k == "iso") iso = v == L"1";
+            else if (k == "media") media.push_back(v);
+            else if (k == "playlist") playlist.push_back(v);
+            else if (k == "pl_auto") plAuto = v == L"1";
+            else if (k == "pl_boucle") plLoop = v == L"1";
+            else if (k == "pl_fin") plEnd = v;
             else if (k == "voie" || k == "mix_pgm" || k == "mix_casque" || k == "mix_mode") mixLines.push_back(line);
             else if (k == "destination") {
                 std::vector<std::wstring> p;
@@ -252,6 +261,9 @@ struct Settings {
           << "logo_actif=" << (logoOnStart ? 1 : 0) << "\n"
           << "iso=" << (iso ? 1 : 0) << "\n";
         for (auto& l : mixLines) f << l << "\n";
+        for (auto& m : media) f << "media=" << narrow(m) << "\n";
+        for (auto& m : playlist) f << "playlist=" << narrow(m) << "\n";
+        f << "pl_auto=" << (plAuto ? 1 : 0) << "\npl_boucle=" << (plLoop ? 1 : 0) << "\npl_fin=" << narrow(plEnd) << "\n";
         for (auto& d : dests) f << "destination=" << narrow(d.name) << "|" << d.url << "|" << protectKey(d.key) << "|" << (d.on ? 1 : 0) << "\n";
         for (auto& t : titles) f << "titre=" << narrow(t.name) << "|" << narrow(t.role) << "\n";
         for (auto& s : scenes) f << "scene=" << narrow(s.name) << "|" << narrow(s.source) << "|" << (s.title ? 1 : 0) << "\n";
@@ -269,6 +281,7 @@ struct Camera {
     Source* main = nullptr;
     Source* proxy = nullptr;
     VideoFileSource* video = nullptr;   // médias vidéo : position de lecture
+    std::wstring path;        // médias : fichier
     SourceStats stats;        // flux principal, mis à jour chaque seconde
     double rttMs = -1;
 };
@@ -426,6 +439,7 @@ struct Registry {
         c.id = "média:" + narrow(path) + "#" + std::to_string(owned.size());
         c.name = upper(path.substr(path.find_last_of(L"\\/") + 1));
         c.media = true;
+        c.path = path;
         c.main = s.get();
         c.video = video;
         std::lock_guard<std::mutex> lk(mu);
@@ -698,7 +712,7 @@ HWND createWindow() {
     RegisterClassW(&wc);
     RECT r{0, 0, W * 2 / 3, H * 2 / 3};
     AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
-    return CreateWindowExW(WS_EX_ACCEPTFILES, L"ZuRegie", L"Zu Régie v0.3.4", WS_OVERLAPPEDWINDOW | WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT,
+    return CreateWindowExW(WS_EX_ACCEPTFILES, L"ZuRegie", L"Zu Régie v0.3.5", WS_OVERLAPPEDWINDOW | WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT,
                            r.right - r.left, r.bottom - r.top, nullptr, nullptr, wc.hInstance, nullptr);
 }
 
@@ -1073,6 +1087,7 @@ RECT roleRect(int i) { return RECT{1470, 140 + i * 98, 1864, 226 + i * 98}; }
 
 // --- écran Sources & appairage (maquette 07)
 const RECT kSrcBtn{532, 12, 676, 48};   // bouton « Sources » dans la barre de la régie
+const RECT kMedBtn{684, 12, 808, 48};    // bouton « Médias »
 const RECT kSBack{20, 14, 146, 62};
 const RECT kSLeft{12, 84, 328, 1068};
 RECT addRow(int i) { return RECT{24, 132 + i * 56, 316, 178 + i * 56}; }
@@ -1166,6 +1181,24 @@ float yToDb(float y, float top, float bot) {
 float eqX(double f) { return float(kMEq.left) + float((std::log10(f) - std::log10(20.0)) / 3.0) * float(kMEq.right - kMEq.left); }
 float eqY(double db) { return float(kMEq.top + kMEq.bottom) / 2 - float(db / 15.0) * float(kMEq.bottom - kMEq.top) / 2; }
 
+// --- écran Médias & playlists (maquette 10)
+const RECT kDImport{1640, 14, 1906, 62};
+const RECT kDLib{12, 84, 566, 1068};
+RECT medFilterBtn(int k) { return RECT{196 + k * 92, 98, 282 + k * 92, 140}; }
+RECT medTile(int i) { return RECT{30 + (i % 2) * 268, 156 + (i / 2) * 204, 286 + (i % 2) * 268, 300 + (i / 2) * 204}; }
+const RECT kDPlayer{578, 84, 1396, 732};
+const RECT kDVideo{596, 128, 1378, 568};
+const RECT kDBar{690, 584, 1290, 616};
+RECT medBtn(int k) { const int x = 742 + k * 84; return k == 2 ? RECT{x, 624, x + 76, 700} : RECT{x + 6, 630, x + 70, 694}; }
+const RECT kDLaunch{1172, 636, 1378, 692};
+const RECT kDInfo{578, 744, 1396, 1068};
+const RECT kDPl{1408, 84, 1908, 1068};
+RECT plRow(int i) { return RECT{1426, 128 + i * 54, 1890, 176 + i * 54}; }
+constexpr int kPlMax = 8;
+RECT plOpt(int k) { return RECT{1426, 656 + k * 40, 1890, 692 + k * 40}; }   // 0 suivant auto, 1 boucle
+const RECT kDPlEnd{1426, 790, 1890, 834};
+const RECT kDSound{1426, 880, 1890, 924};
+
 struct PendView { std::string key, ip, caps, stat; std::wstring model, cam; int count = 0; };
 
 double cpuPercent() {   // charge du processeur depuis l'appel précédent
@@ -1221,7 +1254,7 @@ int main(int argc, char** argv) {
 
     GpuContext gpu;
     if (!gpu.init(opt.adapter)) return fatal(L"Aucun GPU Direct3D 11 avec décodage vidéo.");
-    std::printf("Zu Régie v0.3.4 — GPU : %s\n", gpu.adapterName.c_str());
+    std::printf("Zu Régie v0.3.5 — GPU : %s\n", gpu.adapterName.c_str());
     Compositor comp;
     if (!comp.init(gpu, W, H)) return fatal(L"Initialisation du compositeur impossible.");
     auto uiTex = comp.createBgra(), mixA = comp.createBgra(), mixB = comp.createBgra(), titleTex = comp.createBgra(),
@@ -1374,6 +1407,13 @@ int main(int argc, char** argv) {
         m.s.mute = !cfg.afv && !cfg.audioFixed.empty() && name != cfg.audioFixed;
         return m;
     };
+    auto mediaCh = [&](const Camera& c) -> MixerInput& {   // voie « lecteur » d'un média qui a du son
+        const std::string id = narrow(c.name);
+        if (MixerInput* m = mixer.find(id)) return *m;
+        MixerInput& m = mixer.input(id, c.name, L"lecteur", false);
+        m.s.follow = !(c.video && c.video->audioOnly());   // une vidéo s'entend à l'antenne ; un fichier son est indépendant
+        return m;
+    };
     auto fixAudio = [&](const std::wstring& name) {   // « son fixe » : seule cette caméra est ouverte
         cfg.audioFixed = name;
         for (auto& m : mixer.inputs) if (m->camera) m->s.mute = m->id != narrow(name);
@@ -1394,7 +1434,11 @@ int main(int argc, char** argv) {
     int mixBand = -1;
     auto mixStrips = [&](const std::vector<Camera>& cs) {   // caméras à l'écran, puis micro et son du PC
         std::vector<MixerInput*> v;
-        for (auto& c : cs) if (c.main && !c.media && v.size() < 10) v.push_back(&mixCh(c.name));
+        for (auto& c : cs) {
+            if (v.size() >= 10) break;
+            if (c.main && !c.media) v.push_back(&mixCh(c.name));
+            else if (c.media && c.video && c.video->hasAudio()) v.push_back(&mediaCh(c));
+        }
         for (const char* id : {"MICRO", "PC"}) if (MixerInput* m = mixer.find(id)) v.push_back(m);
         return v;
     };
@@ -1485,6 +1529,43 @@ int main(int argc, char** argv) {
         tr.frames = std::max(1, ms * kFps / 1000);
         if (type == kCut) { tr.t = 1; finishTransition(); }
     };
+    // ------------------------------------------------ médias & playlists (maquette 10)
+    bool medView = false;
+    std::string selMed;      // id de la source média choisie
+    int medFilter = 0;       // 0 tout, 1 vidéos, 2 audio, 3 images
+    int plIdx = -1;          // élément de playlist en cours à l'antenne
+    auto medKind = [](const Camera& c) { return !c.video ? 3 : c.video->audioOnly() ? 2 : 1; };
+    auto medList = [&](const std::vector<Camera>& cs) {   // indices des médias visibles avec le filtre
+        std::vector<int> v;
+        for (int i = 0; i < int(cs.size()); ++i)
+            if (cs[size_t(i)].media && (medFilter == 0 || medKind(cs[size_t(i)]) == medFilter)) v.push_back(i);
+        return v;
+    };
+    auto indexByPath = [](const std::vector<Camera>& cs, const std::wstring& p) {
+        for (int i = 0; i < int(cs.size()); ++i) if (cs[size_t(i)].media && cs[size_t(i)].path == p) return i;
+        return -1;
+    };
+    auto indexById = [](const std::vector<Camera>& cs, const std::string& id) {
+        for (int i = 0; i < int(cs.size()); ++i) if (cs[size_t(i)].id == id) return i;
+        return -1;
+    };
+    auto mmss = [](double s) {
+        const int t = int(std::max(0.0, s));
+        return t >= 3600 ? hms(t) : wfmt(L"%d:%02d", t / 60, t % 60);
+    };
+    // Met un élément de la playlist à l'antenne, depuis le début.
+    auto playItem = [&](const std::vector<Camera>& cs, int k) {
+        if (k < 0 || k >= int(cfg.playlist.size())) return false;
+        const int i = indexByPath(cs, cfg.playlist[size_t(k)]);
+        if (i < 0) return false;
+        if (VideoFileSource* v = cs[size_t(i)].video) { v->loop = !cfg.plAuto; v->seek(0); v->play(); }
+        plIdx = k;
+        selMed = cs[size_t(i)].id;
+        if (i != pgm) startTransition(i, cfg.trans, cfg.autoMs);
+        std::printf("[playlist] %d : %s\n", k + 1, narrow(cs[size_t(i)].name).c_str());
+        return true;
+    };
+
     auto autoPvw = [&] { startTransition(pvw, cfg.trans, cfg.autoMs); };
     auto cut = [&] {   // Pro : échange PREVIEW et PROGRAM
         if (tr.active()) return;
@@ -1601,7 +1682,7 @@ int main(int argc, char** argv) {
     };
 
     auto addMediaDialog = [&] {
-        const std::wstring f = pickFile(hwnd, L"Médias (vidéos, images)\0*.mp4;*.mov;*.mkv;*.ts;*.m4v;*.avi;*.wmv;*.png;*.jpg;*.jpeg;*.bmp;*.gif\0Tous les fichiers\0*.*\0",
+        const std::wstring f = pickFile(hwnd, L"Médias (vidéos, sons, images)\0*.mp4;*.mov;*.mkv;*.ts;*.m4v;*.avi;*.wmv;*.mp3;*.wav;*.m4a;*.aac;*.wma;*.flac;*.png;*.jpg;*.jpeg;*.bmp;*.gif\0Tous les fichiers\0*.*\0",
                                         L"Ajouter un média");
         if (!f.empty() && !addMediaFile(gpu, reg, f)) say(L"Média illisible");
     };
@@ -1697,6 +1778,11 @@ int main(int argc, char** argv) {
         mixer.casque = ChannelSettings{};
         mixer.load(cfg.mixLines);
         mixer.dropouts = 0;
+        {   // médias du projet (ceux déjà ouverts restent)
+            std::set<std::wstring> have;
+            { std::lock_guard<std::mutex> lk(reg.mu); for (auto& c : reg.cams) if (c.media) have.insert(c.path); }
+            for (auto& m : cfg.media) if (!have.count(m) && GetFileAttributesW(m.c_str()) != INVALID_FILE_ATTRIBUTES && !addMediaFile(gpu, reg, m)) std::printf("[projet] média illisible : %s\n", narrow(m).c_str());
+        }
         cfg.opened = nowStamp();
         cfg.save();
         logo = Picture{};
@@ -1782,6 +1868,11 @@ int main(int argc, char** argv) {
             }
             ensureIsos();
             if (!cfg.path.empty()) cfg.mixLines = mixer.save();
+            if (!cfg.path.empty()) {
+                std::lock_guard<std::mutex> lk(reg.mu);
+                cfg.media.clear();
+                for (auto& c : reg.cams) if (c.media && !c.path.empty()) cfg.media.push_back(c.path);
+            }
             if (mixer.encode) {   // dérive entre l'horloge du son (PC) et le compteur d'images : on recale au-delà de 100 ms
                 const int64_t expect = rec.frames * 90000 / kFps, got = mixer.encodedSamples() * 90000 / kMixRate + rec.audioOffset;
                 if (std::llabs(expect - got) > 9000) rec.audioOffset += expect - got;
@@ -2055,7 +2146,7 @@ int main(int argc, char** argv) {
                 ui.text(L"ZU", rf(38, 0, 120, 84), Font::Title, colors::text);
                 ui.text(L"Régie vidéo multicaméra", rf(124, 0, 700, 84), Font::Body, colors::dim);
                 if (std::chrono::steady_clock::now() < statusUntil) ui.text(status, rf(620, 0, 1240, 84), Font::Small, amber, Align::Center);
-                ui.text(L"v0.3.4 · " + hw.windows + L" · " + hw.host, rf(1100, 0, 1680, 84), Font::Mono, colors::dim, Align::Right);
+                ui.text(L"v0.3.5 · " + hw.windows + L" · " + hw.host, rf(1100, 0, 1680, 84), Font::Mono, colors::dim, Align::Right);
                 button(kHFr, L"FR", btn, colors::text);
                 button(kHGear, L"⚙", btn, colors::text, Font::Large);
                 ui.fill(rf(0, 84, W, 85), line);
@@ -2216,6 +2307,103 @@ int main(int argc, char** argv) {
         };
         if (!gEvents.empty()) chromeDirty = true;
         for (const Ev& e : std::exchange(gEvents, {})) {
+            if (medView) {   // ------------------------------------------------ écran Médias & playlists
+                if (e.type == Ev::Drop) { if (!addMediaFile(gpu, reg, e.file)) say(L"Média illisible"); continue; }
+                if (e.type == Ev::Char || e.type == Ev::Move || e.type == Ev::Up) continue;
+                const int si = indexById(cams, selMed);
+                VideoFileSource* sv = si >= 0 ? cams[size_t(si)].video : nullptr;
+                if (e.type == Ev::Key) {
+                    if (e.code == VK_ESCAPE) { medView = false; chromeDirty = true; }
+                    else if (e.code == VK_SPACE && sv) { if (sv->paused() || sv->ended()) sv->play(); else sv->pause(); }
+                    else if (e.code == VK_LEFT && sv) sv->seek(sv->positionS() - 5);
+                    else if (e.code == VK_RIGHT && sv) sv->seek(sv->positionS() + 5);
+                    continue;
+                }
+                if (e.type != Ev::Down) continue;
+                const int x = e.x, y = e.y;
+                if (inside(kSBack, x, y)) { medView = false; chromeDirty = true; continue; }
+                if (inside(kDImport, x, y)) { addMediaDialog(); continue; }
+                bool done = false;
+                for (int k = 0; k < 4; ++k) if (inside(medFilterBtn(k), x, y)) { medFilter = k; done = true; }
+                if (done) continue;
+                const auto lib = medList(cams);
+                for (int t = 0; t < int(lib.size()) && t < 8; ++t)
+                    if (inside(medTile(t), x, y)) {
+                        selMed = cams[size_t(lib[size_t(t)])].id;
+                        if (e.dbl && std::find(cfg.playlist.begin(), cfg.playlist.end(), cams[size_t(lib[size_t(t)])].path) == cfg.playlist.end()) {
+                            cfg.playlist.push_back(cams[size_t(lib[size_t(t)])].path);   // double-clic : ajouté à la playlist
+                            cfg.save();
+                        }
+                        done = true;
+                    }
+                if (done) continue;
+                // lecteur
+                if (sv) {
+                    if (inside(RECT{kDBar.left, kDBar.top - 8, kDBar.right, kDBar.bottom + 8}, x, y) && sv->durationS() > 0) {
+                        sv->seek(sv->durationS() * double(x - kDBar.left) / double(kDBar.right - kDBar.left));
+                        continue;
+                    }
+                    if (inside(medBtn(0), x, y)) { sv->seek(0); continue; }
+                    if (inside(medBtn(1), x, y)) { sv->seek(sv->positionS() - 10); continue; }
+                    if (inside(medBtn(2), x, y)) { if (sv->paused() || sv->ended()) sv->play(); else sv->pause(); continue; }
+                    if (inside(medBtn(3), x, y)) { sv->seek(sv->positionS() + 10); continue; }
+                }
+                if (inside(medBtn(4), x, y)) {   // élément suivant de la playlist
+                    if (!playItem(cams, plIdx + 1)) say(L"Fin de la playlist");
+                    continue;
+                }
+                if (si >= 0 && inside(kDLaunch, x, y)) {
+                    const auto it = std::find(cfg.playlist.begin(), cfg.playlist.end(), cams[size_t(si)].path);
+                    if (it != cfg.playlist.end()) playItem(cams, int(it - cfg.playlist.begin()));
+                    else {
+                        if (sv) { sv->loop = true; sv->play(); }
+                        plIdx = -1;
+                        startTransition(si, cfg.trans, cfg.autoMs);
+                    }
+                    continue;
+                }
+                // playlist
+                for (int k = 0; k < int(cfg.playlist.size()) && k < kPlMax; ++k) {
+                    const RECT r = plRow(k);
+                    if (!inside(r, x, y)) continue;
+                    done = true;
+                    if (x >= r.right - 40) {   // ✕ : retirer
+                        cfg.playlist.erase(cfg.playlist.begin() + k);
+                        if (plIdx == k) plIdx = -1; else if (plIdx > k) --plIdx;
+                    } else if (x <= r.left + 34 && k > 0) {   // ↑ : monter
+                        std::swap(cfg.playlist[size_t(k)], cfg.playlist[size_t(k - 1)]);
+                    } else {
+                        const int i = indexByPath(cams, cfg.playlist[size_t(k)]);
+                        if (i >= 0) selMed = cams[size_t(i)].id;
+                        if (e.dbl) playItem(cams, k);
+                    }
+                    cfg.save();
+                }
+                if (done) continue;
+                const RECT addRowR = plRow(std::min<int>(int(cfg.playlist.size()), kPlMax));
+                if (inside(addRowR, x, y)) {
+                    if (si >= 0 && std::find(cfg.playlist.begin(), cfg.playlist.end(), cams[size_t(si)].path) == cfg.playlist.end()) { cfg.playlist.push_back(cams[size_t(si)].path); cfg.save(); }
+                    else say(si < 0 ? L"Choisissez d'abord un média à gauche" : L"Ce média est déjà dans la playlist");
+                    continue;
+                }
+                if (inside(plOpt(0), x, y)) { cfg.plAuto = !cfg.plAuto; cfg.save(); continue; }
+                if (inside(plOpt(1), x, y)) { cfg.plLoop = !cfg.plLoop; cfg.save(); continue; }
+                if (inside(kDPlEnd, x, y)) {   // rester sur le dernier -> chaque caméra -> rester
+                    std::vector<std::wstring> names;
+                    for (auto& c : cams) if (!c.media) names.push_back(c.name);
+                    auto it = std::find(names.begin(), names.end(), cfg.plEnd);
+                    cfg.plEnd = names.empty() ? L"" : it == names.end() ? names[0] : (it + 1 == names.end() ? L"" : *(it + 1));
+                    cfg.save();
+                    continue;
+                }
+                if (inside(kDSound, x, y) && si >= 0 && cams[size_t(si)].video && cams[size_t(si)].video->hasAudio()) {
+                    MixerInput& mi = mediaCh(cams[size_t(si)]);
+                    mi.s.follow = !mi.s.follow;
+                    saveMix();
+                    continue;
+                }
+                continue;
+            }
             if (mixView) {   // ------------------------------------------------ écran Mélangeur audio
                 if (e.type == Ev::Drop || e.type == Ev::Char) continue;
                 if (e.type == Ev::Key) { if (e.code == VK_ESCAPE) { mixView = false; chromeDirty = true; } continue; }
@@ -2483,6 +2671,7 @@ int main(int argc, char** argv) {
                 if (prevFocus) cfg.save();
                 if (inside(kHomeBtn, x, y)) { goHome(); if (home) break; continue; }
                 if (inside(kSrcBtn, x, y)) { srcView = true; focus = 0; chromeDirty = true; continue; }
+                if (inside(kMedBtn, x, y)) { medView = true; focus = 0; chromeDirty = true; continue; }
                 if (cfg.pro && inside(RECT{1432, 12, 1564, 48}, x, y)) { outView = true; focus = 0; chromeDirty = true; scanHistory(); continue; }
                 if (inside(kModeSimple, x, y)) { cfg.pro = false; cfg.save(); continue; }
                 if (inside(kModePro, x, y)) { cfg.pro = true; cfg.save(); continue; }
@@ -2744,6 +2933,21 @@ int main(int argc, char** argv) {
         mark(4);
         gStage = 5;
         // --- audio : vumètres de toutes les sources ; écoute et enregistrement de la source du son
+        if (plIdx >= 0 && plIdx < int(cfg.playlist.size()) && !tr.active()) {   // playlist : enchaînement automatique
+            const int i = indexByPath(cams, cfg.playlist[size_t(plIdx)]);
+            if (i < 0) plIdx = -1;
+            else if (i == pgm && cams[size_t(i)].video && cams[size_t(i)].video->ended() && cfg.plAuto) {
+                int next = plIdx + 1;
+                if (next >= int(cfg.playlist.size())) next = cfg.plLoop ? 0 : -1;
+                if (next >= 0) playItem(cams, next);
+                else {
+                    plIdx = -1;
+                    const int to = cfg.plEnd.empty() ? -1 : indexByName(cfg.plEnd);
+                    if (to >= 0) startTransition(to, cfg.trans, cfg.autoMs);
+                    say(L"Playlist terminée");
+                }
+            }
+        }
         for (int i = 0; i < n; ++i) {   // chaque caméra : AAC -> PCM -> voie du mélangeur
             const auto& c = cams[size_t(i)];
             if (!c.main || c.media) continue;
@@ -2759,6 +2963,12 @@ int main(int argc, char** argv) {
             for (auto& a : packets) m->push(a.adts.data(), a.adts.size());
             m->takePeak();
             levels[c.id] = mi.s.mute ? -90.f : mi.inDb;
+        }
+        for (auto& c : cams) {   // médias : PCM du lecteur -> voie du mélangeur
+            if (!c.media || !c.video || !c.video->hasAudio()) continue;
+            MixerInput& mi = mediaCh(c);
+            auto p = c.video->takePcm();
+            if (!p.data.empty() && p.channels) mixer.push16(mi.id, p.data.data(), p.data.size() / size_t(p.channels), p.rate, p.channels);
         }
         if (n) mixer.setOnAir(narrow(cams[size_t(std::clamp(pgm, 0, n - 1))].name));
         mixer.afv = cfg.afv;
@@ -2776,6 +2986,183 @@ int main(int argc, char** argv) {
 
         mark(5);
         gStage = 6;
+        if (medView) {   // ================================================ MÉDIAS & PLAYLISTS (maquette 10)
+            const auto lib = medList(cams);
+            int si = indexById(cams, selMed);
+            if (si < 0 && !lib.empty()) { si = lib[0]; selMed = cams[size_t(si)].id; }
+            VideoFileSource* sv = si >= 0 ? cams[size_t(si)].video : nullptr;
+            {
+                ui.begin();
+                ui.clear(Color{0.035f, 0.04f, 0.05f, 1.f});
+                ui.fill(rf(0, 0, W, 76), Color{0.055f, 0.06f, 0.07f});
+                ui.fill(rf(0, 75, W, 76), line);
+                button(kSBack, L"← Régie", btn, colors::text);
+                ui.text(L"Médias & playlists", rf(168, 0, 500, 76), Font::Normal, colors::text);
+                if (std::chrono::steady_clock::now() < statusUntil) ui.text(status, rf(520, 0, 1620, 76), Font::Small, amber, Align::Center);
+                else ui.text(L"Glissez des fichiers dans la fenêtre · double-clic sur un média : ajouté à la playlist · Espace : lecture / pause",
+                             rf(520, 0, 1620, 76), Font::Small, colors::dim, Align::Center);
+                button(kDImport, L"Importer des fichiers", btn, colors::text);
+
+                // ---- bibliothèque
+                card(kDLib);
+                label(L"BIBLIOTHÈQUE", 30, 112, 160);
+                const wchar_t* filters[4] = {L"Tout", L"Vidéos", L"Audio", L"Images"};
+                for (int k = 0; k < 4; ++k)
+                    button(medFilterBtn(k), filters[k], medFilter == k ? blueDeep : btn, colors::text, Font::Button, medFilter == k ? blue : line);
+                if (lib.empty()) ui.textBlock(L"Aucun média. « Importer des fichiers » ou glissez des vidéos, sons (MP3, WAV…) et images dans la fenêtre.", rf(30, 160, 548, 260), Font::Body, colors::dim);
+                for (int t = 0; t < int(lib.size()) && t < 8; ++t) {
+                    const Camera& c = cams[size_t(lib[size_t(t)])];
+                    const RECT r = medTile(t);
+                    const bool isSel = c.id == selMed;
+                    ui.fill(rf(r), Color{0.06f, 0.065f, 0.08f}, 6);
+                    if (medKind(c) == 2) ui.text(L"♪", rf(r), Font::Large, colors::dim, Align::Center);
+                    ui.frame(rf(float(r.left) - 2, float(r.top) - 2, float(r.right) + 2, float(r.bottom) + 2), isSel ? blue : line, isSel ? 2.5f : 1.f, 7);
+                    std::wstring nm = c.name;
+                    if (const auto dot = nm.find_last_of(L'.'); dot != std::wstring::npos) nm = nm.substr(0, dot);
+                    ui.text(nm, rf(float(r.left), float(r.bottom) + 4, float(r.right), float(r.bottom) + 30), Font::Button, colors::text);
+                    std::wstring ext = c.name.substr(c.name.find_last_of(L'.') + 1);
+                    std::wstring meta = ext;
+                    if (c.video && !c.video->audioOnly()) meta += c.video->hasAudio() ? L" · vidéo + son" : L" · vidéo";
+                    else if (c.video) meta += L" · son";
+                    else meta += L" · image";
+                    ui.text(meta, rf(float(r.left), float(r.bottom) + 30, float(r.right), float(r.bottom) + 52), Font::Mono, colors::dim);
+                }
+                if (lib.size() > 8) ui.text(L"+ " + std::to_wstring(lib.size() - 8) + L" autres médias (filtrez par type)", rf(30, 1030, 548, 1060), Font::Small, colors::dim);
+
+                // ---- lecteur
+                card(kDPlayer);
+                const bool onPgm = si >= 0 && si == pgm, onPvw = si >= 0 && cfg.pro && si == pvw;
+                label(L"LECTEUR · " + (si >= 0 ? cams[size_t(si)].name : std::wstring(L"—")), 596, 96, 600);
+                if (si >= 0) {
+                    const std::wstring st = onPgm ? L"À L'ANTENNE" : onPvw ? L"EN PVW" : L"PRÊT";
+                    const float w = ui.measure(st, Font::Button) + 24;
+                    ui.fill(rf(1378 - w, 92, 1378, 122), onPgm ? red : onPvw ? green : btn, 6);
+                    ui.text(st, rf(1378 - w, 92, 1378, 122), Font::Button, onPvw && !onPgm ? Color{0.03f, 0.1f, 0.05f, 1} : colors::text, Align::Center);
+                }
+                ui.fill(rf(kDVideo), Color{0.02f, 0.02f, 0.025f}, 4);
+                ui.frame(rf(float(kDVideo.left) - 2, float(kDVideo.top) - 2, float(kDVideo.right) + 2, float(kDVideo.bottom) + 2), onPgm ? red : onPvw ? green : line, 2, 5);
+                if (si >= 0 && cams[size_t(si)].video && cams[size_t(si)].video->audioOnly())
+                    ui.text(L"♪  " + cams[size_t(si)].name, rf(kDVideo), Font::Large, colors::dim, Align::Center);
+                const double dur = sv ? sv->durationS() : 0, pos = sv ? sv->positionS() : 0;
+                ui.text(sv ? mmss(pos) : L"—", rf(596, float(kDBar.top), 684, float(kDBar.bottom)), Font::MonoBig, colors::text);
+                ui.fill(rf(float(kDBar.left), float(kDBar.top) + 13, float(kDBar.right), float(kDBar.top) + 19), Color{0.12f, 0.13f, 0.16f}, 3);
+                if (dur > 0) {
+                    const float px = float(kDBar.left) + float(std::clamp(pos / dur, 0.0, 1.0)) * float(kDBar.right - kDBar.left);
+                    ui.fill(rf(float(kDBar.left), float(kDBar.top) + 13, px, float(kDBar.top) + 19), blue, 3);
+                    ui.fill(rf(px - 9, float(kDBar.top) + 6, px + 9, float(kDBar.top) + 26), Color{0.85f, 0.87f, 0.9f}, 4);
+                }
+                ui.text(sv ? L"-" + mmss(dur - pos) : L"", rf(1296, float(kDBar.top), 1380, float(kDBar.bottom)), Font::MonoBig, amber, Align::Right);
+                const bool playing = sv && !sv->paused() && !sv->ended();
+                const wchar_t* icons[5] = {L"⏮", L"«", playing ? L"❚❚" : L"▶", L"»", L"⏭"};
+                for (int k = 0; k < 5; ++k) {
+                    const RECT b = medBtn(k);
+                    const float rad = float(b.right - b.left) / 2;
+                    ui.fill(rf(b), k == 2 ? blue : btn, rad);
+                    if (k != 2) ui.frame(rf(b), line, 1.5f, rad);
+                    ui.text(icons[k], rf(b), k == 2 ? Font::Large : Font::Button, colors::text, Align::Center);
+                }
+                ui.fill(rf(1156, 640, 1158, 688), line);
+                button(kDLaunch, onPgm ? L"À l'antenne" : L"Lancer à l'antenne", onPgm ? redDeep : btn, onPgm ? red : colors::text, Font::Button, onPgm ? red : line);
+
+                card(kDInfo);
+                label(L"FICHIER", 596, 756);
+                if (si >= 0) {
+                    const Camera& c = cams[size_t(si)];
+                    ui.textBlock(c.path.empty() ? c.name : c.path, rf(596, 780, 1378, 840), Font::Mono, colors::text);
+                    std::wstring info;
+                    if (!c.video) info = L"Image fixe : reste à l'écran tant qu'elle est à l'antenne.";
+                    else {
+                        info = L"Durée " + mmss(c.video->durationS()) + (c.video->audioOnly() ? L" · fichier son (image noire à l'antenne)" : c.video->hasAudio() ? L" · vidéo avec son" : L" · vidéo sans son");
+                        info += c.video->loop ? L" · en boucle" : L" · s'arrête à la fin";
+                    }
+                    ui.text(info, rf(596, 846, 1378, 876), Font::Body, colors::dim);
+                    if (c.video && c.video->hasAudio()) {
+                        MixerInput& mi = mediaCh(c);
+                        ui.text(L"Son dans le mélangeur : voie « " + mi.label + L" » · " + dbText(mi.meterDb) + L" dBFS", rf(596, 880, 1378, 910), Font::Body, colors::dim);
+                    }
+                }
+                ui.textBlock(L"Astuce : préparez la playlist avant la production, puis « Lancer à l'antenne » sur le premier élément. Avec la lecture automatique, chaque vidéo enchaîne sur la suivante avec la transition AUTO du projet.",
+                             rf(596, 940, 1378, 1056), Font::Small, colors::dim);
+
+                // ---- playlist
+                card(kDPl);
+                label(L"PLAYLIST DU PROJET", 1426, 98, 300);
+                ui.text(std::to_wstring(cfg.playlist.size()) + L" élément" + (cfg.playlist.size() > 1 ? L"s" : L""), rf(1700, 92, 1890, 120), Font::Small, colors::dim, Align::Right);
+                for (int k = 0; k < int(cfg.playlist.size()) && k < kPlMax; ++k) {
+                    const RECT r = plRow(k);
+                    const int i = indexByPath(cams, cfg.playlist[size_t(k)]);
+                    const bool cur = k == plIdx && i >= 0 && i == pgm;
+                    const bool isSel = i >= 0 && cams[size_t(i)].id == selMed;
+                    ui.fill(rf(r), cur ? Color{0.05f, 0.11f, 0.07f} : Color{0.07f, 0.075f, 0.09f}, 8);
+                    ui.frame(rf(r), cur ? green : isSel ? blue : line, cur || isSel ? 2.f : 1.f, 8);
+                    ui.text(k > 0 ? L"↑" : L"", rf(float(r.left) + 4, float(r.top), float(r.left) + 30, float(r.bottom)), Font::Small, colors::dim, Align::Center);
+                    ui.text(std::to_wstring(k + 1), rf(float(r.left) + 30, float(r.top), float(r.left) + 54, float(r.bottom)), Font::Mono, cur ? green : colors::dim);
+                    std::wstring nm = i >= 0 ? cams[size_t(i)].name : L"(fichier absent) " + cfg.playlist[size_t(k)].substr(cfg.playlist[size_t(k)].find_last_of(L"\\/") + 1);
+                    ui.text(nm, rf(float(r.left) + 56, float(r.top), float(r.right) - 110, float(r.bottom)), Font::Body, i >= 0 ? colors::text : amber);
+                    if (i >= 0 && cams[size_t(i)].video) ui.text(mmss(cams[size_t(i)].video->durationS()), rf(float(r.right) - 110, float(r.top), float(r.right) - 44, float(r.bottom)), Font::Mono, cur ? green : colors::dim, Align::Right);
+                    ui.text(L"✕", rf(float(r.right) - 40, float(r.top), float(r.right), float(r.bottom)), Font::Small, colors::dim, Align::Center);
+                }
+                {
+                    const RECT r = plRow(std::min<int>(int(cfg.playlist.size()), kPlMax));
+                    ui.frame(rf(r), line, 1.f, 8);
+                    ui.text(L"+ Ajouter le média choisi", rf(r), Font::Button, colors::text, Align::Center);
+                }
+                label(L"LECTURE", 1426, 628);
+                auto check = [&](const RECT& r, const wchar_t* t, bool on) {
+                    const RECT b{r.left, r.top + 6, r.left + 24, r.top + 30};
+                    ui.fill(rf(b), on ? blue : ui_colors::field, 5);
+                    ui.frame(rf(b), on ? blue : line, 1.5f, 5);
+                    if (on) ui.text(L"✓", rf(b), Font::Small, colors::text, Align::Center);
+                    ui.text(t, rf(float(r.left) + 36, float(r.top), float(r.right), float(r.bottom)), Font::Body, colors::text);
+                };
+                check(plOpt(0), L"Lecture automatique de l'élément suivant", cfg.plAuto);
+                check(plOpt(1), L"Playlist en boucle", cfg.plLoop);
+                ui.text(L"À la fin de la playlist", rf(1426, 756, 1890, 786), Font::Small, colors::dim);
+                field(kDPlEnd, cfg.plEnd.empty() ? L"Rester sur le dernier média" : L"Transition AUTO vers " + cfg.plEnd, false);
+                ui.text(L"Son du média choisi", rf(1426, 846, 1890, 876), Font::Small, colors::dim);
+                if (si >= 0 && cams[size_t(si)].video && cams[size_t(si)].video->hasAudio())
+                    field(kDSound, mediaCh(cams[size_t(si)]).s.follow ? L"Suit l'image (entendu à l'antenne seulement)" : L"Indépendant (toujours dans le mélange)", false);
+                else field(kDSound, L"Pas de son", false);
+                ui.textBlock(L"Un fichier son (musique d'attente) est indépendant : lancez-le ici, réglez son niveau dans le mélangeur.", rf(1426, 940, 1890, 1040), Font::Small, colors::dim);
+                ui.end();
+                ++chromeCount;
+            }
+            gpu.ctx->CopyResource(uiTex.Get(), chromeTex.Get());
+            for (int t = 0; t < int(lib.size()) && t < 8; ++t)
+                if (tileFrames[size_t(lib[size_t(t)])] && medKind(cams[size_t(lib[size_t(t)])]) != 2) comp.blit(*tileFrames[size_t(lib[size_t(t)])], uiTex.Get(), medTile(t));
+            if (si >= 0 && tileFrames[size_t(si)] && medKind(cams[size_t(si)]) != 2) comp.blit(*tileFrames[size_t(si)], uiTex.Get(), kDVideo);
+            over.begin();
+            for (int t = 0; t < int(lib.size()) && t < 8; ++t) {
+                const Camera& c = cams[size_t(lib[size_t(t)])];
+                const RECT r = medTile(t);
+                const std::wstring d = !c.video ? L"image" : mmss(c.video->durationS());
+                const float w = over.measure(d, Font::Mono) + 14;
+                over.fill(rf(float(r.right) - w, float(r.top), float(r.right), float(r.top) + 26), Color{0, 0, 0, 0.75f}, 4);
+                over.text(d, rf(float(r.right) - w, float(r.top), float(r.right), float(r.top) + 26), Font::Mono, colors::text, Align::Center);
+                if (lib[size_t(t)] == pgm) {
+                    over.fill(rf(float(r.left), float(r.top), float(r.left) + 54, float(r.top) + 26), red, 4);
+                    over.text(L"PGM", rf(float(r.left), float(r.top), float(r.left) + 54, float(r.top) + 26), Font::Mono, colors::text, Align::Center);
+                }
+            }
+            if (si >= 0 && (si == pgm || (cfg.pro && si == pvw))) {
+                const bool p = si == pgm;
+                over.fill(rf(float(kDVideo.left), float(kDVideo.top), float(kDVideo.left) + 70, float(kDVideo.top) + 34), p ? red : green, 4);
+                over.text(p ? L"PGM" : L"PVW", rf(float(kDVideo.left), float(kDVideo.top), float(kDVideo.left) + 70, float(kDVideo.top) + 34), Font::Button, colors::text, Align::Center);
+            }
+            over.end();
+            {
+                ComPtr<ID3D11Texture2D> back;
+                swap->GetBuffer(0, IID_PPV_ARGS(&back));
+                gpu.ctx->CopyResource(back.Get(), uiTex.Get());
+                swap->Present(1, 0);
+            }
+            if (n) { pgmId = cams[size_t(std::clamp(pgm, 0, n - 1))].id; pvwId = cams[size_t(std::clamp(pvw, 0, n - 1))].id; }
+            mark(7);
+            gStage = 8;
+            perSecond();
+            continue;
+        }
+
         if (mixView) {   // ================================================ MÉLANGEUR AUDIO (maquette 06)
             const auto strips = mixStrips(cams);
             MixerInput* sel = mixer.find(selMix);
@@ -3420,8 +3807,9 @@ int main(int argc, char** argv) {
         ui.fill(rf(kSrcBtn), pend.count ? blueDeep : btn, 9);
         ui.frame(rf(kSrcBtn), pend.count ? blue : line, 1.5f, 9);
         ui.text(pend.count ? L"Sources  ● " + std::to_wstring(pend.count) : L"Sources", rf(kSrcBtn), Font::Label, pend.count ? colors::text : colors::dim, Align::Center);
+        button(kMedBtn, L"Médias", btn, colors::dim, Font::Label);
         if (std::chrono::steady_clock::now() < statusUntil)
-            ui.text(status, rf(690, 0, pro ? 1020 : 1280, 60), Font::Small, amber, Align::Center);
+            ui.text(status, rf(816, 0, pro ? 1020 : 1280, 60), Font::Small, amber, Align::Center);
         if (pro) {
             SYSTEMTIME st;
             GetLocalTime(&st);

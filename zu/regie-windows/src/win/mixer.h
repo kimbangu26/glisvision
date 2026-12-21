@@ -54,6 +54,7 @@ struct ChannelSettings {
     float compRatio = 3;
     float compAtk = 10, compRel = 120;   // ms
     bool toPgm = true, toCasque = true;
+    bool follow = false;    // n'est entendu que lorsque son image est à l'antenne (médias)
 };
 extern const double kEqFreq[4];
 

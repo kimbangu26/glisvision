@@ -526,7 +526,7 @@ void AudioMixer::block() {
         MixerInput& m = *mp;
         m.updateFilters();
         const bool got = m.pull(buf.data(), N);
-        const float afvT = (afv && m.camera) ? (m.id == onAir_ ? 1.f : 0.f) : 1.f;
+        const float afvT = ((afv && m.camera) || m.s.follow) ? (m.id == onAir_ ? 1.f : 0.f) : 1.f;
         const float target = (m.s.mute ? 0.f : dbToLin(m.s.fader)) * afvT;
         const float gIn = std::pow(10.f, m.s.gain / 20.f);
         const float pl = std::cos((m.s.pan + 1) * float(kPi) / 4) * 1.41421356f, pr = std::sin((m.s.pan + 1) * float(kPi) / 4) * 1.41421356f;
@@ -616,8 +616,8 @@ std::vector<std::string> AudioMixer::save() const {
     std::vector<std::string> out;
     auto ser = [](const ChannelSettings& s) {
         char b[256];
-        std::snprintf(b, sizeof b, "%.1f|%.1f|%d|%.2f|%d|%d|%d|%.1f,%.1f,%.1f,%.1f|%.0f|%.1f|%.0f|%.0f|%d|%d", s.fader, s.gain, s.mute ? 1 : 0, s.pan, s.hpf ? 1 : 0,
-                      s.gate ? 1 : 0, s.delayMs, s.eq[0], s.eq[1], s.eq[2], s.eq[3], s.compThr, s.compRatio, s.compAtk, s.compRel, s.toPgm ? 1 : 0, s.toCasque ? 1 : 0);
+        std::snprintf(b, sizeof b, "%.1f|%.1f|%d|%.2f|%d|%d|%d|%.1f,%.1f,%.1f,%.1f|%.0f|%.1f|%.0f|%.0f|%d|%d|%d", s.fader, s.gain, s.mute ? 1 : 0, s.pan, s.hpf ? 1 : 0,
+                      s.gate ? 1 : 0, s.delayMs, s.eq[0], s.eq[1], s.eq[2], s.eq[3], s.compThr, s.compRatio, s.compAtk, s.compRel, s.toPgm ? 1 : 0, s.toCasque ? 1 : 0, s.follow ? 1 : 0);
         return std::string(b);
     };
     out.push_back(std::string("mix_mode=") + (afv ? "afv" : "console"));
@@ -638,6 +638,7 @@ void AudioMixer::load(const std::vector<std::string>& lines) {
         s.delayMs = std::atoi(p[6].c_str());
         std::sscanf(p[7].c_str(), "%f,%f,%f,%f", &s.eq[0], &s.eq[1], &s.eq[2], &s.eq[3]);
         s.compThr = f(8); s.compRatio = f(9); s.compAtk = f(10); s.compRel = f(11); s.toPgm = p[12] == "1"; s.toCasque = p[13] == "1";
+        if (p.size() > 14) s.follow = p[14] == "1";
         (void)p;
     };
     for (auto& l : lines) {
