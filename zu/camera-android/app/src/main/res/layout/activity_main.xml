@@ -1,0 +1,196 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Écran « Mode Caméra » (docs/zu/02-interfaces.md §10.3) : image plein cadre, bandeau d'état,
+     bordure rouge de 12 px quand la régie met la caméra à l'antenne. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#000000">
+
+    <SurfaceView
+        android:id="@+id/preview"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent" />
+
+    <!-- Tally : le rouge est réservé à l'antenne -->
+    <View
+        android:id="@+id/tally"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@drawable/tally_border"
+        android:visibility="gone" />
+
+    <!-- Bandeau d'état -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="48dp"
+        android:layout_marginStart="12dp"
+        android:layout_marginTop="12dp"
+        android:layout_marginEnd="12dp"
+        android:background="#B30E0F12"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="16dp"
+        android:paddingEnd="16dp">
+
+        <TextView
+            android:id="@+id/camName"
+            style="@style/Bar"
+            android:text="CAM 1"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/onAir"
+            style="@style/Bar"
+            android:layout_marginStart="16dp"
+            android:background="#E5252B"
+            android:paddingStart="10dp"
+            android:paddingEnd="10dp"
+            android:text="● ANTENNE"
+            android:textStyle="bold"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/state"
+            style="@style/Bar"
+            android:layout_width="0dp"
+            android:layout_weight="1"
+            android:layout_marginStart="16dp"
+            android:ellipsize="end"
+            android:text="Arrêtée"
+            android:textColor="#B8BEC8" />
+
+        <TextView
+            android:id="@+id/battery"
+            style="@style/Bar"
+            android:layout_marginStart="16dp"
+            android:textColor="#B8BEC8" />
+    </LinearLayout>
+
+    <!-- Statistiques détaillées (option) -->
+    <TextView
+        android:id="@+id/stats"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="start|bottom"
+        android:layout_marginStart="16dp"
+        android:layout_marginBottom="88dp"
+        android:background="#B30E0F12"
+        android:fontFamily="monospace"
+        android:padding="8dp"
+        android:textColor="#E8EAED"
+        android:textSize="10sp"
+        android:visibility="gone" />
+
+    <!-- Boutons du bas -->
+    <Button
+        android:id="@+id/settingsBtn"
+        android:layout_width="wrap_content"
+        android:layout_height="56dp"
+        android:layout_gravity="start|bottom"
+        android:layout_margin="16dp"
+        android:background="@drawable/btn_panel"
+        android:paddingStart="20dp"
+        android:paddingEnd="20dp"
+        android:text="⚙  Réglages"
+        android:textAllCaps="false"
+        android:textColor="#E8EAED"
+        android:textSize="16sp" />
+
+
+    <!-- Réglages -->
+    <ScrollView
+        android:id="@+id/settings"
+        android:layout_width="340dp"
+        android:layout_height="match_parent"
+        android:layout_gravity="end"
+        android:background="#F216181D"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:paddingStart="16dp"
+            android:paddingTop="16dp"
+            android:paddingEnd="16dp"
+            android:paddingBottom="96dp">
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Réglages"
+                android:textColor="#E8EAED"
+                android:textSize="20sp"
+                android:textStyle="bold" />
+
+            <TextView style="@style/Lbl" android:text="Régies trouvées sur ce réseau" />
+            <LinearLayout
+                android:id="@+id/regies"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical" />
+            <TextView
+                android:id="@+id/regiesEmpty"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:paddingTop="4dp"
+                android:text="Recherche… (la régie doit être ouverte sur le PC)"
+                android:textColor="#8B93A1"
+                android:textSize="12sp" />
+
+            <TextView style="@style/Lbl" android:text="Régie (adresse IP du PC)" />
+            <EditText android:id="@+id/host" style="@style/Field" android:inputType="text" />
+
+            <TextView style="@style/Lbl" android:text="Cette caméra" />
+            <Spinner android:id="@+id/camera" style="@style/Pick" />
+
+            <TextView style="@style/Lbl" android:text="Résolution" />
+            <Spinner android:id="@+id/resolution" style="@style/Pick" />
+
+            <TextView style="@style/Lbl" android:text="Correction de rotation (normalement 0°)" />
+            <Spinner android:id="@+id/rotation" style="@style/Pick" />
+
+            <TextView style="@style/Lbl" android:text="Débit (kb/s)" />
+            <EditText android:id="@+id/bitrate" style="@style/Field" android:inputType="number" />
+
+            <TextView style="@style/Lbl" android:text="Latence SRT (ms)" />
+            <EditText android:id="@+id/latency" style="@style/Field" android:inputType="number" />
+
+            <TextView style="@style/Lbl" android:text="Ports principal / proxy" />
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content">
+                <EditText android:id="@+id/mainPort" style="@style/Field" android:layout_width="0dp" android:layout_weight="1" android:inputType="number" />
+                <EditText android:id="@+id/proxyPort" style="@style/Field" android:layout_width="0dp" android:layout_weight="1" android:inputType="number" />
+            </LinearLayout>
+
+            <CheckBox
+                android:id="@+id/proxy"
+                style="@style/Check"
+                android:text="Flux proxy 360p (vignette de la régie)" />
+
+            <CheckBox
+                android:id="@+id/showStats"
+                style="@style/Check"
+                android:text="Statistiques détaillées" />
+
+            <TextView
+                android:id="@+id/version"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:paddingTop="12dp"
+                android:textColor="#5C6370"
+                android:textSize="11sp" />
+        </LinearLayout>
+    </ScrollView>
+
+    <Button
+        android:id="@+id/startStop"
+        android:layout_width="220dp"
+        android:layout_height="56dp"
+        android:layout_gravity="end|bottom"
+        android:layout_margin="16dp"
+        android:background="@drawable/btn_start"
+        android:text="DÉMARRER"
+        android:textColor="#FFFFFF"
+        android:textSize="18sp"
+        android:textStyle="bold" />
+</FrameLayout>

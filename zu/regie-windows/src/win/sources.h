@@ -8,6 +8,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "../common/h264.h"
@@ -49,6 +50,16 @@ public:
     }
     SourceStats snapshot();          // remet les compteurs de débit à zéro (appel ~1 fois/s)
 
+    // Audio AAC (ADTS) reçu depuis le dernier appel ; on n'en garde qu'environ 2 s.
+    struct AudioPacket {
+        std::vector<uint8_t> adts;
+        int64_t pts90k = -1;
+    };
+    std::vector<AudioPacket> takeAudio() {
+        std::lock_guard<std::mutex> lk(audioMu_);
+        return std::exchange(audio_, {});
+    }
+
 protected:
     // Pousse des octets TS ; décode les unités vidéo complètes.
     void feedTs(const uint8_t* p, size_t n);
@@ -68,6 +79,8 @@ private:
     SpsInfo sps_;
     std::mutex mu_;
     FramePtr latest_;
+    std::mutex audioMu_;
+    std::vector<AudioPacket> audio_;
     std::atomic<uint64_t> frames_{0}, bytes_{0}, errors_{0};
     std::atomic<double> decodeMsAcc_{0};
     uint64_t lastFrames_ = 0, lastBytes_ = 0;

@@ -60,18 +60,22 @@ private:
     std::map<int, Stream> streams_;
 };
 
-// Multiplexeur vidéo seule (H.264), utilisé pour écrire la sortie PROGRAM encodée.
+// Multiplexeur H.264 + AAC (ADTS) facultatif, utilisé pour écrire la sortie PROGRAM encodée.
 class TsMuxer {
 public:
     using Sink = std::function<void(const uint8_t* data, size_t len)>;
-    explicit TsMuxer(Sink sink) : sink_(std::move(sink)) {}
+    explicit TsMuxer(Sink sink, bool withAudio = false) : sink_(std::move(sink)), withAudio_(withAudio) {}
     void writeVideo(const uint8_t* au, size_t n, int64_t pts90k, bool keyFrame);
+    // Une ou plusieurs trames AAC ADTS (ignoré si le muxer a été créé sans audio).
+    void writeAudio(const uint8_t* adts, size_t n, int64_t pts90k);
 
 private:
     void tables();
     void section(int pid, const uint8_t* s, size_t n);
     void header(uint8_t* p, int pid, bool pusi, bool af);
+    void packetize(int pid, const std::vector<uint8_t>& pes, int64_t pcr, bool key);
     Sink sink_;
+    bool withAudio_ = false;
     uint8_t cc_[0x2000] = {};
     bool tablesSent_ = false;
 };

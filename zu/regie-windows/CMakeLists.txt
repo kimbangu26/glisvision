@@ -35,6 +35,7 @@ FetchContent_MakeAvailable(srt)
 # ---------------------------------------------------------------- Zu Régie (application fenêtrée)
 add_executable(zu_regie WIN32
     src/win/ui.cpp
+    src/win/audio_out.cpp
     src/win/main.cpp
     src/win/gpu.cpp
     src/win/guids.cpp
@@ -51,10 +52,12 @@ if(NOT MSVC)
     # MinGW / Zig : les GUID viennent de src/win/guids.cpp ; libc++ et runtime liés statiquement.
     target_link_libraries(zu_regie PRIVATE uuid)
     target_link_options(zu_regie PRIVATE -static)
+    target_link_options(zu_regie PRIVATE -Wl,--subsystem,windows)   # pas de fenêtre console
 endif()
 if(MSVC)
     target_compile_options(zu_regie PRIVATE /W4 /utf-8 /permissive-)
     target_compile_options(zu_s3_common PRIVATE /utf-8)
     target_compile_options(zu_s3_tests PRIVATE /utf-8)
     target_link_libraries(zu_regie PRIVATE mfuuid strmiids wmcodecdspuuid)
+    target_link_options(zu_regie PRIVATE /ENTRY:mainCRTStartup)
 endif()

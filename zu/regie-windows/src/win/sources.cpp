@@ -22,7 +22,11 @@ void Source::feedTs(const uint8_t* p, size_t n) {
     if (!demux_) {
         demux_ = std::make_unique<TsDemuxer>([this](EsFrame&& f) {
             if (f.streamType == 0x1B) decodeAu(f.data.data(), f.data.size(), f.pts);
-            // L'audio sera traité au spike suivant (WASAPI) : ignoré ici.
+            else if (f.streamType == 0x0F && f.pts >= 0) {   // AAC ADTS : pris par la régie si la caméra est à l'antenne
+                std::lock_guard<std::mutex> lk(audioMu_);
+                if (audio_.size() >= 100) audio_.erase(audio_.begin());
+                audio_.push_back({std::move(f.data), f.pts});
+            }
         });
     }
     demux_->push(p, n);

@@ -172,6 +172,7 @@ void TsDemuxer::emit(int pid, Stream& s) {
 namespace {
 constexpr int kPmtPid = 0x1000;
 constexpr int kVideoPid = 0x100;
+constexpr int kAudioPid = 0x101;
 const uint8_t kAud[] = {0, 0, 0, 1, 0x09, 0xF0};
 
 void putTs(uint8_t* b, int prefix, int64_t ts) {
@@ -208,13 +209,62 @@ void TsMuxer::tables() {
     pat[12] = uint8_t(c >> 24); pat[13] = uint8_t(c >> 16); pat[14] = uint8_t(c >> 8); pat[15] = uint8_t(c);
     section(0, pat, 16);
 
-    uint8_t pmt[3 + 18] = {0x02, 0xB0, 18, 0x00, 0x01, 0xC1, 0, 0,
-                           uint8_t(0xE0 | (kVideoPid >> 8)), uint8_t(kVideoPid & 0xFF), 0xF0, 0x00,
-                           0x1B, uint8_t(0xE0 | (kVideoPid >> 8)), uint8_t(kVideoPid & 0xFF), 0xF0, 0x00};
-    c = crc32Mpeg(pmt, 17);
-    pmt[17] = uint8_t(c >> 24); pmt[18] = uint8_t(c >> 16); pmt[19] = uint8_t(c >> 8); pmt[20] = uint8_t(c);
-    section(kPmtPid, pmt, 21);
+    // PMT : vidéo H.264 (porte le PCR) et, si demandé, audio AAC ADTS.
+    std::vector<uint8_t> pmt = {0x02, 0xB0, 0, 0x00, 0x01, 0xC1, 0, 0,
+                                uint8_t(0xE0 | (kVideoPid >> 8)), uint8_t(kVideoPid & 0xFF), 0xF0, 0x00,
+                                0x1B, uint8_t(0xE0 | (kVideoPid >> 8)), uint8_t(kVideoPid & 0xFF), 0xF0, 0x00};
+    if (withAudio_) pmt.insert(pmt.end(), {0x0F, uint8_t(0xE0 | (kAudioPid >> 8)), uint8_t(kAudioPid & 0xFF), 0xF0, 0x00});
+    pmt[2] = uint8_t(pmt.size() - 3 + 4);   // longueur de section, CRC compris
+    c = crc32Mpeg(pmt.data(), pmt.size());
+    pmt.insert(pmt.end(), {uint8_t(c >> 24), uint8_t(c >> 16), uint8_t(c >> 8), uint8_t(c)});
+    section(kPmtPid, pmt.data(), pmt.size());
     tablesSent_ = true;
+}
+
+void TsMuxer::writeAudio(const uint8_t* adts, size_t n, int64_t pts) {
+    if (!withAudio_ || !tablesSent_ || n == 0) return;   // l'audio suit la première image vidéo (tables et PCR)
+    std::vector<uint8_t> pes(14);
+    pes[0] = 0; pes[1] = 0; pes[2] = 1; pes[3] = 0xC0;
+    pes[6] = 0x80; pes[7] = 0x80; pes[8] = 5;
+    putTs(&pes[9], 2, pts);
+    pes.insert(pes.end(), adts, adts + n);
+    const size_t pesLen = pes.size() - 6;
+    pes[4] = uint8_t(pesLen >> 8); pes[5] = uint8_t(pesLen);
+    packetize(kAudioPid, pes, -1, false);
+}
+
+void TsMuxer::packetize(int pid, const std::vector<uint8_t>& pes, int64_t pcr, bool key) {
+    size_t off = 0;
+    bool first = true;
+    uint8_t p[kTsPacket];
+    while (off < pes.size()) {
+        const size_t remaining = pes.size() - off;
+        const size_t minAf = first && pcr >= 0 ? 8 : 0;
+        const size_t len = std::min(184 - minAf, remaining);
+        const size_t af = 184 - len;
+        std::memset(p, 0xFF, sizeof p);
+        header(p, pid, first, af > 0);
+        size_t q = 4;
+        if (af > 0) {
+            p[q] = uint8_t(af - 1);
+            if (af >= 2) {
+                const bool withPcr = first && pcr >= 0;
+                p[q + 1] = uint8_t((withPcr ? 0x10 : 0) | (first && key ? 0x40 : 0));
+                if (withPcr) {
+                    const int64_t base = pcr / 300, ext = pcr % 300;
+                    uint8_t* b = p + q + 2;
+                    b[0] = uint8_t(base >> 25); b[1] = uint8_t(base >> 17); b[2] = uint8_t(base >> 9);
+                    b[3] = uint8_t(base >> 1);
+                    b[4] = uint8_t(((base & 1) << 7) | 0x7E | (ext >> 8)); b[5] = uint8_t(ext);
+                }
+            }
+            q = 4 + af;
+        }
+        std::memcpy(p + q, pes.data() + off, len);
+        off += len;
+        first = false;
+        sink_(p, kTsPacket);
+    }
 }
 
 void TsMuxer::writeVideo(const uint8_t* au, size_t n, int64_t pts, bool key) {
@@ -233,37 +283,7 @@ void TsMuxer::writeVideo(const uint8_t* au, size_t n, int64_t pts, bool key) {
     const size_t pesLen = pes.size() - 6;
     if (pesLen <= 0xFFFF) { pes[4] = uint8_t(pesLen >> 8); pes[5] = uint8_t(pesLen); }
 
-    const int64_t pcr = std::max<int64_t>(0, pts - 3600) * 300;
-    size_t off = 0;
-    bool first = true;
-    uint8_t p[kTsPacket];
-    while (off < pes.size()) {
-        const size_t remaining = pes.size() - off;
-        const size_t minAf = first ? 8 : 0;
-        const size_t len = std::min(184 - minAf, remaining);
-        const size_t af = 184 - len;
-        std::memset(p, 0xFF, sizeof p);
-        header(p, kVideoPid, first, af > 0);
-        size_t q = 4;
-        if (af > 0) {
-            p[q] = uint8_t(af - 1);
-            if (af >= 2) {
-                p[q + 1] = first ? uint8_t(0x10 | (key ? 0x40 : 0)) : 0x00;
-                if (first) {
-                    const int64_t base = pcr / 300, ext = pcr % 300;
-                    uint8_t* b = p + q + 2;
-                    b[0] = uint8_t(base >> 25); b[1] = uint8_t(base >> 17); b[2] = uint8_t(base >> 9);
-                    b[3] = uint8_t(base >> 1);
-                    b[4] = uint8_t(((base & 1) << 7) | 0x7E | (ext >> 8)); b[5] = uint8_t(ext);
-                }
-            }
-            q = 4 + af;
-        }
-        std::memcpy(p + q, pes.data() + off, len);
-        off += len;
-        first = false;
-        sink_(p, kTsPacket);
-    }
+    packetize(kVideoPid, pes, std::max<int64_t>(0, pts - 3600) * 300, key);
 }
 
 }  // namespace zu

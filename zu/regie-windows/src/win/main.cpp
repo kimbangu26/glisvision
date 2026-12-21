@@ -11,6 +11,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <fstream>
 #include <map>
 #include <memory>
@@ -26,6 +27,7 @@
 #include "gpu.h"
 #include "mf_encoder.h"
 #include "sources.h"
+#include "audio_out.h"
 #include "ui.h"
 
 #include <shlobj.h>
@@ -169,6 +171,10 @@ struct Registry {
 struct Recorder {
     std::unique_ptr<MfH264Encoder> enc;
     std::unique_ptr<TsMuxer> mux;
+    std::mutex muxMu;           // vidéo écrite par le fil de l'encodeur, audio par le fil principal
+    int64_t audioOffset = 0;    // PTS caméra -> PTS enregistrement, fixé au passage à l'antenne
+    int audioCam = -1;
+    int64_t lastAudioPts = -1;
     std::ofstream file;
     std::string path;
     int64_t frames = 0;
@@ -181,15 +187,17 @@ struct Recorder {
         path = dir + "\\Zu_" + stamp() + ".ts";
         file.open(widen(path), std::ios::binary);
         if (!file) { std::fprintf(stderr, "[rec] impossible de créer %s\n", path.c_str()); return false; }
-        mux = std::make_unique<TsMuxer>([this](const uint8_t* p, size_t n) { file.write(reinterpret_cast<const char*>(p), std::streamsize(n)); });
+        mux = std::make_unique<TsMuxer>([this](const uint8_t* p, size_t n) { file.write(reinterpret_cast<const char*>(p), std::streamsize(n)); }, true);
         enc = std::make_unique<MfH264Encoder>();
         if (!enc->init(gpu, W, H, kFps, o.bitrate, o.encoder,
-                       [this](const uint8_t* au, size_t n, int64_t pts, bool key) { mux->writeVideo(au, n, pts, key); })) {
+                       [this](const uint8_t* au, size_t n, int64_t pts, bool key) { std::lock_guard<std::mutex> lk(muxMu); mux->writeVideo(au, n, pts, key); })) {
             enc.reset();
             mux.reset();
             file.close();
             return false;
         }
+        audioCam = -1;
+        lastAudioPts = -1;
         frames = 0;
         started = std::chrono::steady_clock::now();
         std::printf("[rec] début -> %s (%s)\n", path.c_str(), enc->name().c_str());
@@ -424,6 +432,8 @@ int main(int argc, char** argv) {
     int fadeFrom = -1, fadeStep = 0;
     bool useFade = false;
     Recorder rec;
+    AudioMonitor monitor;
+    int monitorCam = -1;
     int ringPos = 0;
     std::map<std::string, std::string> lastTally;
     std::wstring status = L"Prêt";
@@ -524,6 +534,27 @@ int main(int argc, char** argv) {
             ++rec.frames;
         }
 
+        // --- audio de la caméra à l'antenne : écoute et enregistrement ; celui des autres caméras est jeté
+        for (int i = 0; i < n; ++i) {
+            if (!cams[size_t(i)].main) continue;
+            auto packets = cams[size_t(i)].main->takeAudio();
+            if (i != onAir) continue;
+            if (monitorCam != onAir) { monitor.reset(); monitorCam = onAir; }
+            for (auto& a : packets) monitor.push(a.adts.data(), a.adts.size());
+            if (!rec.active() || !cur) continue;
+            // L'image à l'antenne (PTS caméra) vient d'être enregistrée au PTS (frames − 1) × 3000 :
+            // l'écart fixe le décalage, recalculé au changement de caméra ou si le flux saute (reconnexion).
+            const int64_t off = (rec.frames - 1) * 90000 / kFps - cur->pts90k;
+            if (rec.audioCam != onAir || std::llabs(off - rec.audioOffset) > 45000) { rec.audioOffset = off; rec.audioCam = onAir; }
+            std::lock_guard<std::mutex> lk(rec.muxMu);
+            for (auto& a : packets) {
+                const int64_t pts = a.pts90k + rec.audioOffset;
+                if (pts < 0 || pts <= rec.lastAudioPts) continue;
+                rec.mux->writeAudio(a.adts.data(), a.adts.size(), pts);
+                rec.lastAudioPts = pts;
+            }
+        }
+
         // --- interface : fond + aperçu PROGRAM (3D), habillage (Direct2D), vignettes (processeur vidéo)
         comp.clear(uiTex.Get(), colors::bg.r, colors::bg.g, colors::bg.b);
         quad.draw(comp.program(), uiTex.Get(), kPgm, 1.f);
@@ -562,6 +593,7 @@ int main(int argc, char** argv) {
         ui.text(rec.active() ? L"■  ARRÊTER" : L"●  ENREGISTRER", rf(kBtnRec), Font::Large, colors::text, Align::Center);
         ui.text(L"Fichiers :", rf(1630, 250, 1880, 280), Font::Small, colors::dim);
         ui.text(outDirShort, rf(1630, 278, 1900, 306), Font::Small, colors::dim);
+        ui.text(widen(monitor.status()), rf(1630, 330, 1900, 358), Font::Small, colors::dim);
         // vignettes
         if (!n) {
             ui.text(L"En attente des caméras. Sur le téléphone (Zu Camera) : régie " + widen(ip) + L", port " +
