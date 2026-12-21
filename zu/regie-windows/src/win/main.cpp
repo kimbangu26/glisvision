@@ -903,7 +903,7 @@ HWND createWindow() {
     RegisterClassW(&wc);
     RECT r{0, 0, W * 2 / 3, H * 2 / 3};
     AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
-    return CreateWindowExW(WS_EX_ACCEPTFILES, L"ZuRegie", L"Zu Régie v0.3.13", WS_OVERLAPPEDWINDOW | WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT,
+    return CreateWindowExW(WS_EX_ACCEPTFILES, L"ZuRegie", L"Zu Régie v0.3.14", WS_OVERLAPPEDWINDOW | WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT,
                            r.right - r.left, r.bottom - r.top, nullptr, nullptr, wc.hInstance, nullptr);
 }
 
@@ -1603,7 +1603,7 @@ int main(int argc, char** argv) {
 
     GpuContext gpu;
     if (!gpu.init(opt.adapter)) return fatal(L"Aucun GPU Direct3D 11 avec décodage vidéo.");
-    std::printf("Zu Régie v0.3.13 — GPU : %s\n", gpu.adapterName.c_str());
+    std::printf("Zu Régie v0.3.14 — GPU : %s\n", gpu.adapterName.c_str());
     Compositor comp;
     if (!comp.init(gpu, W, H)) return fatal(L"Initialisation du compositeur impossible.");
     auto uiTex = comp.createBgra(), mixA = comp.createBgra(), mixB = comp.createBgra(), titleTex = comp.createBgra(),
@@ -3550,7 +3550,7 @@ int main(int argc, char** argv) {
                 }
                 case 9: {
                     label(L"À PROPOS & LICENCES", 360, 96);
-                    ui.text(L"Zu Régie v0.3.13", rf(360, 130, 1372, 180), Font::Large, colors::text);
+                    ui.text(L"Zu Régie v0.3.14", rf(360, 130, 1372, 180), Font::Large, colors::text);
                     ui.text(L"GLIS VISION · régie multicaméra : téléphones Android en SRT, PC Windows en régie.", rf(360, 180, 1372, 214), Font::Body, colors::dim);
                     const wchar_t* lic[][2] = {{L"Haivision SRT (libsrt 1.5.4, sans chiffrement)", L"MPL 2.0"}, {L"Microsoft Media Foundation, Direct3D 11, Direct2D, DirectWrite", L"composants de Windows"},
                                                {L"LLVM libc++ (Zig)", L"Apache 2.0 avec exception LLVM"}, {L"Code Zu (muxeur TS, mélangeur, QR, interface)", L"GLIS VISION"}};
@@ -3674,7 +3674,7 @@ int main(int argc, char** argv) {
                 ui.text(L"ZU", rf(38, 0, 120, 84), Font::Title, colors::text);
                 ui.text(L"Régie vidéo multicaméra", rf(124, 0, 700, 84), Font::Body, colors::dim);
                 if (std::chrono::steady_clock::now() < statusUntil) ui.text(status, rf(620, 0, 1240, 84), Font::Small, amber, Align::Center);
-                ui.text(L"v0.3.13 · " + hw.windows + L" · " + hw.host, rf(1100, 0, 1680, 84), Font::Mono, colors::dim, Align::Right);
+                ui.text(L"v0.3.14 · " + hw.windows + L" · " + hw.host, rf(1100, 0, 1680, 84), Font::Mono, colors::dim, Align::Right);
                 button(kHFr, L"FR", btn, colors::text);
                 button(kHGear, L"⚙", btn, colors::text, Font::Large);
                 ui.fill(rf(0, 84, W, 85), line);
